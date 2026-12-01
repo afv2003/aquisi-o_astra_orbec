@@ -39,13 +39,14 @@ def _projetar(geo, x, y, z):
     return uvw[..., 0] / c[..., 2], uvw[..., 1] / c[..., 2], c[..., 2] > 0.1
 
 
-def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True):
-    """desvio: carro deslocado para a esquerda (m); veiculos: [(x da frente, y do centro)] no base_link."""
+def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True, bordas=(5.25, -5.25)):
+    """desvio: carro deslocado para a esquerda (m); veiculos: [(x da frente, y do centro)] no base_link;
+    bordas: y das bordas da estrada (esquerda, direita), com o carro no centro."""
     res = None
     for cam in ("5", "8"):
         geo = d.grelha.geometria(cam, K)[0]
         x, y, ok = geo.pixel_para_chao(UU, VV)
-        estrada = ok & (y < 5.25 - desvio) & (y > -5.25 - desvio)
+        estrada = ok & (y < bordas[0] - desvio) & (y > bordas[1] - desvio)
         caixas = []
         for xf, yc in veiculos:
             xs = np.array([xf, xf, xf, xf, xf - 4.5, xf - 4.5])
@@ -160,6 +161,23 @@ def test_saida_com_faixa_ocupada_e_perigo():
     r = _correr(30, lambda t: dict(desvio=0.3 * t, veiculos=[(-4, 3.5 - 0.3 * t)]))[-1]
     assert r["saida"]["esquerda"].get("perigo")
     assert "FAIXA OCUPADA" in aviso_saida_faixa.texto(r["saida"]["esquerda"])
+
+
+def test_saida_pela_berma_sem_linhas():
+    """Sem linhas do CLRNet e a estrada a acabar a 1,75 m à esquerda (faixa junto à berma): a saída de
+    faixa usa a borda da área circulável (fonte berma), e o carro a derivar chega a PERTO / A PISAR."""
+    h = _correr(30, lambda t: dict(desvio=0.3 * t, linhas=False, bordas=(1.75, -5.25)))
+    esq = h[0]["saida"]["esquerda"]
+    assert esq["estado"] == "OK" and esq["fonte"] == "berma" and abs(esq["distancia_m"] - 1.0) < 0.2
+    assert "berma" in aviso_saida_faixa.texto(esq)
+    assert h[-1]["saida"]["esquerda"]["estado"] in ("PERTO", "A_PISAR")   # segue a berma até junto ao carro
+    assert h[-1]["saida"]["esquerda"]["fonte"] == "berma"
+    assert {x["saida"]["direita"]["estado"] for x in h} == {"SEM_LINHA"}   # berma a 4,5 m: longe demais
+
+
+def test_saida_linhas_tem_prioridade_sobre_a_berma():
+    r = _correr(3, lambda t: dict(bordas=(1.75, -5.25)))[-1]
+    assert r["saida"]["esquerda"]["fonte"] == "linhas"
 
 
 # ------------------------------------------------------------------ colisão

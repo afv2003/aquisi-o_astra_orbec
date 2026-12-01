@@ -260,7 +260,7 @@ docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src
 ```
 Não precisam de câmaras nem de bags:
 * `src/va_planeamento/test`: os testes do planeador comum;
-* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado, veículo já ao lado (cortado na borda da imagem) e a faixa mantida OCUPADA depois de ele passar, e o corte do topo do CLRNet;
+* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, saída pela berma sem linhas (até ao limite de distância) e a prioridade das linhas, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado, veículo já ao lado (cortado na borda da imagem) e a faixa mantida OCUPADA depois de ele passar, e o corte do topo do CLRNet;
 * `src/va_g05/test/test_modelos.py`: os três modelos ONNX estão na imagem e correm com o `onnxruntime` dela;
 * `src/va_g05/test/test_relogio.py`: a medição da hora (3.12) com servidores NTP falsos, locais: relógio 1,2 s atrasado (com o `timedatectl` a dizer sincronizado), certo, incerteza que não deixa decidir, um servidor errado entre certos, servidores que não concordam, respostas inválidas e o acerto.
 
@@ -1316,7 +1316,26 @@ Cada câmara vê a **linha da própria faixa junto ao carro** (o que se vê no r
 | **PERTO** | a menos de `limiar_perto_m` (0,3 m) da linha |
 | **A_APROXIMAR** | a aproximar-se da linha, a menos de `tlc_aviso_s` (1 s) de lhe chegar |
 | **OK** | longe da linha e sem se aproximar (ex. `OK (1.0 m)`) |
-| **SEM_LINHA** | a linha desse lado não é vista (sem linhas pintadas, ou a deteção falhou) |
+| **SEM_LINHA** | nem a linha nem a berma desse lado são vistas, ou estão a mais de `distancia_max_m` (2,5 m) do carro |
+
+**Só a linha mais próxima conta:** de cada lado, a primeira linha quase paralela ao carro (até 4,4 m para o lado, 3 m atrás do eixo traseiro); se estiver a mais de `distancia_max_m` (2,5 m) do lado do carro, não é a da própria faixa e não conta.
+
+**Sem linha do CLRNet, a berma** (`usar_berma`): a borda da **área circulável** do YOLOP, procurada na grelha local para este aviso (não é desenhada). O CLRNet tem sempre prioridade, e a berma obedece à **mesma distância máxima** (2,5 m). Para cada x de 2 a 10 m atrás do carro, anda-se na grelha para o lado, a partir do eixo do carro, até o chão circulável acabar; os pontos ajustam-se a uma reta quase paralela ao carro. Salvaguardas (sem elas, na simulação com o vídeo real, um YOLOP que falhava o asfalto junto ao carro dava `A PISAR` falsos):
+* uma berma **nova** só conta com pelo menos 0,8 m de chão circulável antes dela; uma berma que **já se segue** precisa só de uma célula, a menos de 0,4 m da anterior (assim acompanha o carro a aproximar-se dela até a pisar);
+* um veículo ou chão não visto pelo caminho invalida esse x; pelo menos metade dos x tem de dar borda, a menos de 0,3 m da reta;
+* inclinação até 0,1 (quase paralela ao carro).
+
+O texto diz a fonte: `OK (1.4 m, berma)`, `A PISAR A BERMA`. No vídeo real (amostra, as mesmas deteções com e sem berma), percentagem de imagens em que o aviso tem uma linha (sem nenhum `PERTO`, `A APROXIMAR` ou `A PISAR` dado pela berma):
+
+| Trecho | Lado | Só CLRNet | Com a berma |
+|---|---|---|---|
+| 3 (autoestrada) | esquerda | 62% | 66% |
+| 3 (autoestrada) | direita | 3% | 22% |
+| 12 | esquerda | 34% | 58% |
+| 14 | direita | 26% | 58% |
+| 15 | direita | 40% | 70% |
+
+Nos outros casos destes trechos, a berma não acrescenta nada. A distância à berma é aproximada: a borda da área circulável do YOLOP não coincide exatamente com a linha pintada (na simulação, a menos de 0,3 m dela em 50 a 100% das imagens em que as duas existem).
 
 Com a faixa desse lado **OCUPADA** (5.4.3), a saída é **perigo**: `PERTO (0.1 m) + FAIXA OCUPADA`. Sem o estado do **pisca** (CAN do carro, ou de outro grupo), o aviso dispara também numa mudança de faixa voluntária. Numa cena sintética, com o carro a derivar 0,3 m/s para a esquerda: `OK (1.0 m)` → `OK (0.4 m)` → `PERTO (0.3 m)` → `PERTO (0.1 m)`; com um carro no ângulo morto à esquerda, `+ FAIXA OCUPADA`.
 

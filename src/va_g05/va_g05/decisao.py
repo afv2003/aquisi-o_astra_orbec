@@ -74,9 +74,10 @@ class DecisaoLocal:
         linhas = self._recentes(self.linhas, t_ns)
         faixas = self.faixas.atualizar(sum(linhas.values(), []), t_ns)
         objetos = sum(self._recentes(self.objetos, t_ns).values(), [])
-        faixa = aviso_faixa.avaliar(g, atual, g.veiculos(t_ns), self.p_faixa, faixas, objetos, t_ns,
+        veiculos = g.veiculos(t_ns)
+        faixa = aviso_faixa.avaliar(g, atual, veiculos, self.p_faixa, faixas, objetos, t_ns,
                                     self.memoria_faixa)
-        saida = self.saida.avaliar(self.faixas, t_ns, faixa)
+        saida = self.saida.avaliar(self.faixas, t_ns, faixa, g, atual, veiculos)   # linhas e, sem elas, a berma
         colisao = aviso_colisao.avaliar(objetos, faixas, self.p_colisao, self.p_faixa, g.carro, self.alturas)
         return {"grelha": atual, "faixas": faixas, "faixa": faixa, "saida": saida, "colisao": colisao,
                 "linhas_chao": linhas, "geos": {c: v for c, v in self.geos.items() if c in linhas}}

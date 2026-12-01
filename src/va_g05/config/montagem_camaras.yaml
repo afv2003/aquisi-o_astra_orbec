@@ -110,6 +110,18 @@ aviso_saida_faixa:
   min_amostras: 3
   min_ritmo_m_s: 0.05     # aproximações mais lentas do que isto não contam
   distancia_max_m: 2.5    # uma "linha interior" mais longe do que isto não é a da própria faixa
+  # berma: sem linha do CLRNet desse lado, a borda da área circulável do YOLOP na grelha (só para este
+  # aviso, não é desenhada), com a mesma distância máxima (distancia_max_m). README, 5.4.4.
+  usar_berma: true
+  berma_x_min: -10.0      # m; x (atrás do eixo traseiro) onde se procura a borda
+  berma_x_max: -2.0
+  berma_passo: 0.4        # m entre os x
+  berma_min_livre_m: 0.8  # m de chão circulável antes de uma berma nova (senão não conta)
+  berma_min_pontos: 0.5   # fração mínima dos x com borda (depois de tirar os que se afastam da reta)
+  berma_residuo_m: 0.3    # m; pontos mais longe do que isto da reta ficam de fora
+  berma_max_inclinacao: 0.1   # a borda tem de estar quase paralela ao carro
+  berma_janela_m: 0.4     # m; uma berma já seguida só aceita pontos a menos disto da anterior
+  validade_berma_s: 1.5   # a berma conta durante isto depois de vista (como as linhas)
 
 # Aviso de colisão (aviso_colisao.py): pelo tempo até contacto (crescimento das caixas na imagem).
 aviso_colisao:
