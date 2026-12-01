@@ -287,6 +287,23 @@ def ecra_fim(img):
 # Outras câmaras (se houver) ficam a seguir, por ordem.
 ORDEM_CAMARAS = ("5", "8")
 SEPARADOR_PX = 4                       # faixa escura entre as imagens das câmaras
+# As câmaras olham para trás: no ecrã, cada imagem aparece espelhada, como num retrovisor (o próprio
+# carro fica ao centro, entre as duas, e o que está à esquerda do carro aparece à esquerda, como na vista
+# de cima). Só no desenho: as deteções, a grelha e os avisos usam a imagem original.
+ESPELHAR = True
+
+
+def espelhar(img):
+    """A imagem espelhada na horizontal (cópia), se ESPELHAR; senão, a mesma."""
+    return np.ascontiguousarray(img[:, ::-1]) if ESPELHAR else img
+
+
+def espelhar_caixa(caixa, largura):
+    """(x1, y1, x2, y2, ...) na imagem espelhada (se ESPELHAR)."""
+    if not ESPELHAR:
+        return tuple(caixa)
+    x1, y1, x2, y2 = caixa[:4]
+    return (largura - 1 - x2, y1, largura - 1 - x1, y2) + tuple(caixa[4:])
 
 
 def ordenar_camaras(camaras):

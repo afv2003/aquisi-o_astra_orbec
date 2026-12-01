@@ -25,6 +25,8 @@ from va_g05 import aviso_colisao, aviso_faixa, aviso_saida_faixa, caminhos, deci
 
 LARGURA, ALTURA = 640, 480
 MONTAGEM = geometria.carregar_montagem()
+# as cenas sintéticas não desenham o próprio carro: sem a mascara_carro (é do vídeo real)
+MONTAGEM["camaras"] = {c: {k: v for k, v in m.items() if k != "mascara_carro"} for c, m in MONTAGEM["camaras"].items()}
 K = geometria.matriz_intrinseca(leitura_bag.carregar_calibracao_yaml(caminhos.calibracao(5)), LARGURA, ALTURA, True)
 VV, UU = np.mgrid[0:ALTURA, 0:LARGURA]
 
@@ -37,13 +39,14 @@ def _projetar(geo, x, y, z):
     return uvw[..., 0] / c[..., 2], uvw[..., 1] / c[..., 2], c[..., 2] > 0.1
 
 
-def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True):
-    """desvio: carro deslocado para a esquerda (m); veiculos: [(x da frente, y do centro)] no base_link."""
+def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True, bordas=(5.25, -5.25)):
+    """desvio: carro deslocado para a esquerda (m); veiculos: [(x da frente, y do centro)] no base_link;
+    bordas: y das bordas da estrada (esquerda, direita), com o carro no centro."""
     res = None
     for cam in ("5", "8"):
         geo = d.grelha.geometria(cam, K)[0]
         x, y, ok = geo.pixel_para_chao(UU, VV)
-        estrada = ok & (y < 5.25 - desvio) & (y > -5.25 - desvio)
+        estrada = ok & (y < bordas[0] - desvio) & (y > bordas[1] - desvio)
         caixas = []
         for xf, yc in veiculos:
             xs = np.array([xf, xf, xf, xf, xf - 4.5, xf - 4.5])
@@ -126,6 +129,26 @@ def test_faixa_veiculo_a_aproximar():
     assert "aproxima-se" in aviso_faixa.texto(esq)
 
 
+@pytest.mark.parametrize("x_frente", [1.0, 0.0, -1.0])
+def test_faixa_veiculo_ja_ao_lado(x_frente):
+    """Veículo na faixa da esquerda já ao lado do carro: a caixa sai pela borda de fora da imagem e,
+    mesmo assim, a faixa fica OCUPADA (ângulo morto) e o aviso de colisão põe-no nessa faixa."""
+    r = _correr(3, lambda t: dict(veiculos=[(x_frente, 3.5)]))[-1]
+    esq = r["faixa"]["esquerda"]
+    assert esq["estado"] == "OCUPADA" and esq["angulo_morto"]
+    assert [o["zona"] for o in r["colisao"]["objetos"]] == ["esquerda"]
+
+
+def test_faixa_ocupada_mantida_depois_de_passar():
+    """O veículo ultrapassa-nos e sai do campo de visão (as câmaras não veem o lado da frente do carro):
+    a faixa continua OCUPADA durante manter_ocupada_s e depois fica LIVRE."""
+    h = _correr(30, lambda t: dict(veiculos=[(-1.0, 3.5)] if t < 1.0 else []))
+    manter = MONTAGEM["aviso_faixa"]["manter_ocupada_s"]
+    assert h[12]["faixa"]["esquerda"]["estado"] == "OCUPADA"                  # 0,3 s depois
+    assert "visto há" in aviso_faixa.texto(h[12]["faixa"]["esquerda"])
+    assert h[int(10 * (1.0 + manter)) + 2]["faixa"]["esquerda"]["estado"] == "LIVRE"
+
+
 # ------------------------------------------------------------------ saída de faixa
 def test_saida_a_derivar():
     h = _correr(30, lambda t: dict(desvio=0.3 * t))
@@ -138,6 +161,23 @@ def test_saida_com_faixa_ocupada_e_perigo():
     r = _correr(30, lambda t: dict(desvio=0.3 * t, veiculos=[(-4, 3.5 - 0.3 * t)]))[-1]
     assert r["saida"]["esquerda"].get("perigo")
     assert "FAIXA OCUPADA" in aviso_saida_faixa.texto(r["saida"]["esquerda"])
+
+
+def test_saida_pela_berma_sem_linhas():
+    """Sem linhas do CLRNet e a estrada a acabar a 1,75 m à esquerda (faixa junto à berma): a saída de
+    faixa usa a borda da área circulável (fonte berma), e o carro a derivar chega a PERTO / A PISAR."""
+    h = _correr(30, lambda t: dict(desvio=0.3 * t, linhas=False, bordas=(1.75, -5.25)))
+    esq = h[0]["saida"]["esquerda"]
+    assert esq["estado"] == "OK" and esq["fonte"] == "berma" and abs(esq["distancia_m"] - 1.0) < 0.2
+    assert "berma" in aviso_saida_faixa.texto(esq)
+    assert h[-1]["saida"]["esquerda"]["estado"] in ("PERTO", "A_PISAR")   # segue a berma até junto ao carro
+    assert h[-1]["saida"]["esquerda"]["fonte"] == "berma"
+    assert {x["saida"]["direita"]["estado"] for x in h} == {"SEM_LINHA"}   # berma a 4,5 m: longe demais
+
+
+def test_saida_linhas_tem_prioridade_sobre_a_berma():
+    r = _correr(3, lambda t: dict(bordas=(1.75, -5.25)))[-1]
+    assert r["saida"]["esquerda"]["fonte"] == "linhas"
 
 
 # ------------------------------------------------------------------ colisão
@@ -161,3 +201,14 @@ def test_colisao_sem_aviso(cena, final):
     h = _correr(20, cena)
     assert max(aviso_colisao.NIVEL[x["colisao"]["estado"]] for x in h) <= aviso_colisao.NIVEL["ATENCAO"]
     assert h[-1]["colisao"]["estado"] == final
+
+
+# ------------------------------------------------------------------ corte do topo do CLRNet
+def test_corte_linhas():
+    """Corte de cada câmara (montagem_camaras.yaml); "horizonte": o da câmara; "modelo": None."""
+    assert geometria.corte_linhas(MONTAGEM, "5", K, ALTURA) == 0.16
+    assert geometria.corte_linhas(MONTAGEM, "8", K, ALTURA) == 0.46
+    m = {"camaras": {"5": {**MONTAGEM["camaras"]["5"], "corte_linhas": "horizonte"},
+                     "8": {**MONTAGEM["camaras"]["8"], "corte_linhas": "modelo"}}}
+    assert 0.08 < geometria.corte_linhas(m, "5", K, ALTURA) < 0.16
+    assert geometria.corte_linhas(m, "8", K, ALTURA) is None

@@ -29,6 +29,7 @@ from . import geometria
 
 OBJETOS_OCUPAM = {"car": 4.5, "truck": 8.0, "bus": 10.0, "motorcycle": 2.0, "bicycle": 1.8, "person": 0.6}
 LARGURA_OBJETO = {"car": 1.8, "truck": 2.5, "bus": 2.6, "motorcycle": 0.8, "bicycle": 0.7, "person": 0.6}
+ALTURA_OBJETO = {"car": 1.5, "truck": 3.0, "bus": 3.0, "motorcycle": 1.5, "bicycle": 1.7, "person": 1.7}
 DESCONHECIDO, LIVRE, OCUPADO = -1, 0, 100
 
 
@@ -53,18 +54,56 @@ class GrelhaLocal:
         self.cy = self.y_min + (ii + 0.5) * self.res
         self.camadas = {}          # câmara -> (grelha int8, stamp_ns)
         self.camadas_veiculos = {}  # câmara -> (células ocupadas por veículos / peões, stamp_ns)
-        self._geo = {}             # (câmara, K) -> (GeometriaCamara, células vistas, u, v)
+        self._geo = {}             # (câmara, K, tamanho) -> (GeometriaCamara, células vistas, u, v)
+        self._mascaras = {}        # (câmara, largura, altura) -> máscara do próprio carro na imagem
 
     # ------------------------------------------------------------ geometria
-    def geometria(self, cam, k):
-        """GeometriaCamara e as células do chão que a câmara vê (calculadas uma vez por K)."""
-        chave = (str(cam), k.tobytes())
+    def mascara_carro(self, cam, largura_img, altura_img):
+        """Máscara (altura x largura, bool) do próprio carro na imagem da câmara (mascara_carro no yaml,
+        em píxeis de uma imagem 640x480, escalada para esta), ou None."""
+        import cv2
+        pontos = self.montagem["camaras"].get(str(cam), {}).get("mascara_carro")
+        if not pontos:
+            return None
+        chave = (str(cam), int(largura_img), int(altura_img))
+        if chave not in self._mascaras:
+            m = np.zeros((int(altura_img), int(largura_img)), np.uint8)
+            esc = np.array([largura_img / 640.0, altura_img / 480.0])
+            cv2.fillPoly(m, [np.round(np.asarray(pontos, float) * esc).astype(np.int32)], 1)
+            self._mascaras[chave] = m.astype(bool)
+        return self._mascaras[chave]
+
+    def caixas_fora_do_carro(self, cam, caixas, largura_img, altura_img, fracao=0.5):
+        """As caixas do YOLO sem as do próprio carro (mais de `fracao` da caixa dentro da mascara_carro)."""
+        m = self.mascara_carro(cam, largura_img, altura_img)
+        if m is None:
+            return list(caixas)
+        res = []
+        for c in caixas:
+            x1, y1, x2, y2 = (int(round(v)) for v in c[:4])
+            x1, y1 = max(x1, 0), max(y1, 0)
+            x2, y2 = min(x2, largura_img - 1), min(y2, altura_img - 1)
+            area = max((x2 - x1 + 1) * (y2 - y1 + 1), 1)
+            if x2 < x1 or y2 < y1 or m[y1:y2 + 1, x1:x2 + 1].sum() / area <= fracao:
+                res.append(c)
+        return res
+
+    def geometria(self, cam, k, largura_img=None, altura_img=None):
+        """GeometriaCamara e as células do chão que a câmara vê (calculadas uma vez por K). As células que
+        caem na parte da imagem que mostra o próprio carro (mascara_carro) não são vistas."""
+        chave = (str(cam), k.tobytes(), largura_img, altura_img)
         if chave not in self._geo:
             geo = geometria.GeometriaCamara(self.montagem["camaras"][str(cam)], k)
             u, v, frente = geo.chao_para_pixel(self.cx, self.cy)
             dist = geo.distancia(self.cx, self.cy)
             vista = frente & (dist <= self.dist_max) & (dist >= self.dist_min)
-            self._geo = {kk: vv for kk, vv in self._geo.items() if kk[0] != str(cam)}
+            m = self.mascara_carro(cam, largura_img, altura_img) if largura_img and altura_img else None
+            if m is not None:
+                ui = np.clip(np.round(np.nan_to_num(u)).astype(int), 0, largura_img - 1)
+                vi = np.clip(np.round(np.nan_to_num(v)).astype(int), 0, altura_img - 1)
+                dentro_img = (u >= 0) & (u <= largura_img - 1) & (v >= 0) & (v <= altura_img - 1)
+                vista &= ~(dentro_img & m[vi, ui])
+            self._geo = {kk: vv for kk, vv in self._geo.items() if kk[0] != str(cam) or kk[1] == chave[1]}
             self._geo[chave] = (geo, vista, u, v)
         return self._geo[chave]
 
@@ -80,7 +119,7 @@ class GrelhaLocal:
         booleana do YOLOP (ou None se não correu); caixas: [(x1, y1, x2, y2, classe, confiança)].
         """
         import cv2
-        geo, vista, u, v = self.geometria(cam, k)
+        geo, vista, u, v = self.geometria(cam, k, largura_img, altura_img)
         dentro = vista & (u >= 0) & (u <= largura_img - 1) & (v >= 0) & (v <= altura_img - 1)
         camada = np.full((self.altura, self.largura), DESCONHECIDO, dtype=np.int8)
         if mascara_estrada is not None:
@@ -94,7 +133,8 @@ class GrelhaLocal:
                 tapado |= dentro & (u >= x1) & (u <= x2) & (v >= y1) & (v <= y2)
         camada[tapado] = DESCONHECIDO
         veiculos = np.zeros((self.altura, self.largura), dtype=np.uint8)
-        for poligono in self.pegadas(geo, caixas, largura_img):
+        lado = self.montagem["camaras"].get(str(cam), {}).get("lado")
+        for poligono in self.pegadas(geo, caixas, largura_img, lado, altura_img):
             ii, jj = self.celulas(poligono[:, 0], poligono[:, 1])
             pts = np.stack([jj, ii], axis=1).round().astype(np.int32)
             cv2.fillPoly(camada, [pts], OCUPADO)
@@ -103,19 +143,42 @@ class GrelhaLocal:
         self.camadas_veiculos[str(cam)] = (veiculos.astype(bool), int(stamp_ns))
         return camada
 
-    def posicao_objeto(self, geo, caixa, classe, largura_img=None):
+    def posicao_objeto(self, geo, caixa, classe, largura_img=None, lado=None, altura_img=None):
         """
         Posição aproximada de um objeto no chão: (x da frente, y do centro), ou None (base acima do
         horizonte ou mais longe do que distancia_maxima). O meio da aresta de baixo da caixa é projetado
         no chão; esse ponto fica na frente do objeto mas, visto de lado, perto da sua aresta interior (a
         mais próxima da câmara): o centro fica meia largura para o lado de lá, tanto mais quanto mais de
         lado é visto (seno do ângulo entre a linha de vista e o eixo do carro).
-        Uma caixa cortada pela borda esquerda ou direita da imagem não dá posição (só se vê parte do
-        objeto: o meio da caixa não é o do objeto).
+        Uma caixa cortada pela borda esquerda ou direita da imagem não dá posição pelo meio da base (só se
+        vê parte do objeto: o meio da caixa não é o do objeto). Com o lado da câmara (lado: "esquerda" ou
+        "direita") há duas exceções.
+        Pela borda do lado do carro: com as câmaras rodadas para fora, a própria faixa atrás do carro fica
+        nessa borda, e um veículo que vem atrás, na mesma faixa, aparece lá cortado. Aí a distância sai da
+        altura da caixa (altura típica da classe, ALTURA_OBJETO) e o objeto fica na própria faixa (y = 0).
+        Pela borda de fora (a que olha para o lado do carro) aparece cortado um veículo que já está ao lado,
+        na faixa ao lado (a frente dele saiu do campo de visão). A base da caixa é a das rodas desse lado, o
+        virado para o carro: o meio da base projetado no chão dá esse lado, e o centro fica meia largura
+        para o lado de lá; x é esse ponto (a frente, que não se vê, está mais à frente). O canto da caixa na
+        borda não serve: no vídeo real punha o veículo ~1 m mais para fora (aí a base da caixa não é o chão).
         """
         x1, y1, x2, y2 = caixa[:4]
         if largura_img is not None and (x1 <= 2 or x2 >= largura_img - 3):
-            return None
+            esq, dir_ = x1 <= 2, x2 >= largura_img - 3
+            interior = (lado == "esquerda" and esq and not dir_) or (lado == "direita" and dir_ and not esq)
+            exterior = (lado == "esquerda" and dir_ and not esq) or (lado == "direita" and esq and not dir_)
+            if exterior:
+                xs, ys, ok = geo.pixel_para_chao(np.array([(x1 + x2) / 2.0]), np.array([float(y2)]))
+                if not ok[0] or geo.distancia(xs, ys)[0] > self.dist_max:
+                    return None
+                y0 = float(ys[0])
+                return float(xs[0]), y0 + np.sign(y0 - geo.t[1]) * LARGURA_OBJETO.get(classe, 1.0) / 2
+            if not interior or altura_img is None or y1 <= 2 or y2 >= altura_img - 3 or y2 - y1 < 8:
+                return None
+            d = float(geo.k[1, 1]) * ALTURA_OBJETO.get(classe, 1.5) / float(y2 - y1)   # distância à câmara
+            if d > self.dist_max:
+                return None
+            return float(geo.t[0]) - d, 0.0
         xs, ys, ok = geo.pixel_para_chao(np.array([(x1 + x2) / 2.0]), np.array([float(y2)]))
         if not ok[0] or geo.distancia(xs, ys)[0] > self.dist_max:
             return None
@@ -125,7 +188,7 @@ class GrelhaLocal:
         larg = LARGURA_OBJETO.get(classe, 1.0)
         return x0, y0 + np.sign(dy) * larg / 2 * seno
 
-    def pegadas(self, geo, caixas, largura_img=None):
+    def pegadas(self, geo, caixas, largura_img=None, lado=None, altura_img=None):
         """
         Polígonos (x, y) no chão ocupados pelos objetos: a partir da posição aproximada (posicao_objeto),
         um retângulo alinhado com a estrada (paralelo ao carro: os veículos andam na mesma direção), com a
@@ -139,7 +202,7 @@ class GrelhaLocal:
             comp = OBJETOS_OCUPAM.get(classe)
             if comp is None:
                 continue
-            pos = self.posicao_objeto(geo, caixa, classe, largura_img)
+            pos = self.posicao_objeto(geo, caixa, classe, largura_img, lado, altura_img)
             if pos is None:
                 continue                                   # base acima do horizonte ou muito longe
             comp = self.comp_veiculo if classe == "car" else comp

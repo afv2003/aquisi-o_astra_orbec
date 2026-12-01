@@ -45,3 +45,6 @@ comparacao_linhas/modelos/ufld.onnx
 comparacao_linhas/modelos/ufld.parcial
 data_comparacao/
 # (ramo Extra-Line-Comparison) as sessões da comparação ficam em data/comparacao/, já fora do git com data/
+
+# Imagens e notas para o relatório (geradas localmente; não vão para o git)
+relatorio/

@@ -6,7 +6,7 @@
 
 | Sensor | Posição no carro | Driver ROS 2 | Saídas | Equipa |
 |---|---|---|---|---|
-| 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | tejadilho, ~10 cm atrás dos retrovisores (x 1,55 m, y ±0,60 m, z 1,75 m no `base_link`), viradas para trás, 12° para fora e 15° para baixo (`src/va_g05/config/montagem_camaras.yaml`) | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
+| 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | tejadilho, ~10 cm atrás dos retrovisores (x 1,55 m, y ±0,60 m, z 1,75 m no `base_link`), viradas para trás, ~20° para fora e ~16° para baixo (medidos no vídeo, 5.4.8; `src/va_g05/config/montagem_camaras.yaml`) | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
 
 ### Arquitetura
 
@@ -159,7 +159,7 @@ flowchart LR
 | **Resultados** | reprodução e exportação em `.mp4`, janela de resultados com Resumo e **Percurso no mapa** | tópicos ROS (para outros grupos e para a parte 2) e um resumo no fim, com filtro por trecho |
 | **Onde corre** | Windows, Linux ou macOS (`venv`), sem câmaras nem Docker | Linux com Docker (CPU ou GPU NVIDIA, escolhida sozinha) |
 
-**Igual nos dois modos** (mesmo código e ficheiros): a correção da distorção (`camera_astra_<N>.yaml`, secção 2) e os três modelos, com as mesmas classes e limiares (secção 5); a grelha local e os avisos (`montagem_camaras.yaml`, 5.4); o JSON das deteções em `/camara<N>/processamento/dados_deteccoes` (4.7, 3.9); o desenho do ecrã (`painel.py`, `visual.py`: cores fixas, 5 à esquerda e 8 à direita, vista de cima) e o resumo (`registo.py`, `gui_comum.py`).
+**Igual nos dois modos** (mesmo código e ficheiros): a correção da distorção (`camera_astra_<N>.yaml`, secção 2) e os três modelos, com as mesmas classes e limiares (secção 5); a grelha local e os avisos (`montagem_camaras.yaml`, 5.4); o JSON das deteções em `/camara<N>/processamento/dados_deteccoes` (4.7, 3.9); o desenho do ecrã (`painel.py`, `visual.py`: cores fixas, 5 à esquerda e 8 à direita, espelhadas como num retrovisor, vista de cima) e o resumo (`registo.py`, `gui_comum.py`).
 
 ### 1.2 Quando usar cada modo
 **No veículo corre sempre o online:**
@@ -208,7 +208,7 @@ data/                         bags e gravações (não vão para o git)
 | `src/va_g05/va_g05/visualizador.py` | nó `visualizador`: a janela, a partir dos tópicos (3.7) | online |
 | `src/va_g05/va_g05/reprodutor.py` | nó `reprodutor`: um bag nos tópicos das câmaras, trecho a trecho (3.11) | online |
 | `src/va_g05/va_g05/gravacao_online.py` | gravação do bag do online, só nos trechos, com as imagens em JPEG (3.9) | online |
-| `src/va_g05/va_g05/relogio.py` | verificação da hora do PC (NTP) no arranque (3.12) | online |
+| `src/va_g05/va_g05/relogio.py` | medição (com incerteza) e acerto da hora do PC face ao NTP (3.12) | online |
 | `src/va_g05/va_g05/resumo_online.py` | janela do resumo no fim do online (3.8; fora do Docker: `offline/resumo_online.py`) | online |
 | `src/va_g05/va_g05/objetos.py`, `linhas.py`, `estrada.py`, `gpu.py` | os três modelos e a escolha da GPU ou do CPU (secção 5, 4.5) | ambos |
 | `src/va_g05/va_g05/geometria.py`, `grelha_local.py`, `decisao.py` | imagem ↔ chão e TF das câmaras, grelha local, e a decisão local (a mesma no online e no offline) (5.4) | ambos |
@@ -252,7 +252,7 @@ No PC Linux do veículo:
    cd aquisi-o_astra_orbec
    ```
    Para atualizar: `git pull` e `docker compose build`. Os modelos vêm com o repositório.
-5. **Imagem:** `docker compose build` (3.6). **GPU NVIDIA** (opcional): 3.3. **Hora certa:** `timedatectl` deve dizer `System clock synchronized: yes` (3.12).
+5. **Imagem:** `docker compose build` (3.6). **GPU NVIDIA** (opcional): 3.3. **Hora certa:** `python3 src/va_g05/va_g05/relogio.py` deve dizer `sincronizado` (3.12).
 
 **Disco externo:** conte com **0,3 a 0,6 GB por minuto de trecho** (duas câmaras, JPEG). Para gravar noutro disco, indique a pasta no `.env` (`DADOS=/media/<utilizador>/<disco>/g05`, montada em `/data`); não use um *symlink* dentro de `data/` (o Docker não o segue). Use um disco **USB 3**, de preferência **ext4** (exFAT se também for lido no Windows), numa porta do lado oposto às câmaras. Um bag a reproduzir (3.11) pode estar em qualquer pasta.
 
@@ -263,8 +263,9 @@ docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src
 ```
 Não precisam de câmaras nem de bags:
 * `src/va_planeamento/test`: os testes do planeador comum;
-* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado;
-* `src/va_g05/test/test_modelos.py`: os três modelos ONNX estão na imagem e correm com o `onnxruntime` dela.
+* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, saída pela berma sem linhas (até ao limite de distância) e a prioridade das linhas, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado, veículo já ao lado (cortado na borda da imagem) e a faixa mantida OCUPADA depois de ele passar, e o corte do topo do CLRNet;
+* `src/va_g05/test/test_modelos.py`: os três modelos ONNX estão na imagem e correm com o `onnxruntime` dela;
+* `src/va_g05/test/test_relogio.py`: a medição da hora (3.12) com servidores NTP falsos, locais: relógio 1,2 s atrasado (com o `timedatectl` a dizer sincronizado), certo, incerteza que não deixa decidir, um servidor errado entre certos, servidores que não concordam, respostas inválidas e o acerto.
 
 No `venv`: `pip install pytest` e `python -m pytest -q src/va_g05/test`.
 
@@ -469,7 +470,7 @@ bash scripts/online.sh -h                       # ajuda
 As opções juntam-se (ex. `bash scripts/online.sh 5 8 -i --registar-tudo`). O terminal mostra:
 * as câmaras e os dispositivos (`Câmara 5  ->  /dev/video2 ...`); se um `/dev/video` não existir, o script para;
 * o hardware (`GPU NVIDIA (CUDA 13); imagem com onnxruntime-gpu[cuda,cudnn]`, `CPU`, ou GPU sem o Container Toolkit → CPU, 3.3), com um aviso se a imagem for de CPU num PC com GPU;
-* a hora do PC (3.12): `sincronizado por NTP`, ou um aviso e `Continuar mesmo assim? [s/N]`;
+* a hora do PC (3.12): `Relógio do PC: sincronizado (desvio de +4 ± 18 ms ...)`, ou `NÃO sincronizado` com a proposta de o acertar;
 * a gravação (`só nos trechos` ou `desde o início (--registar-tudo)`) e a pasta da sessão;
 * da `percecao`, os modelos, a correção, a grelha, o relógio e o TF:
   ```text
@@ -490,7 +491,7 @@ A deteção começa com as primeiras imagens; a gravação, só no primeiro trec
 **Só gravação (`--sem-processamento`):** sem modelos, grelha nem planeador; ficam as câmaras, os trechos (**R**) e o mesmo bag, sem deteções. A janela mostra as imagens sem desenhos. Os trechos processam-se depois no offline (3.10).
 
 ### 3.7 Durante a viagem: a janela do visualizador, os trechos e a câmara da direita
-* **Janela `Online - G5`:** as câmaras **lado a lado, a 5 à esquerda e a 8 à direita** (seja qual for a ordem dos `/dev/video`), com as cores e o painel do offline (4.4); à direita, a **grelha local** (vista de cima, com a faixa ao lado na cor do aviso, os objetos seguidos e o estado do A\*, 5.4) e a coluna **Avisos** (5.4.3 a 5.4.6). Os objetos com aviso de colisão têm a caixa grossa na cor do nível e o tempo até contacto (`TTC 1.2 s`). Cada câmara mostra a última imagem processada, com as suas deteções.
+* **Janela `Online - G5`:** as câmaras **lado a lado, a 5 à esquerda e a 8 à direita** (seja qual for a ordem dos `/dev/video`), **espelhadas como num retrovisor** (4.4), com as cores e o painel do offline (4.4); à direita, a **grelha local** (vista de cima, com a faixa ao lado na cor do aviso, os objetos seguidos e o estado do A\*, 5.4) e a coluna **Avisos** (5.4.3 a 5.4.6). Os objetos com aviso de colisão têm a caixa grossa na cor do nível e o tempo até contacto (`TTC 1.2 s`). Cada câmara mostra a última imagem processada, com as suas deteções.
 * **Painel:** tempo desde o arranque, câmara, modo (`tempo real`, `reprodução`), correção (a laranja `sem correção` ou `sem calibração`), resultado e tempo médio de cada modelo e **deteções por segundo** da câmara.
 * **Frequência:** os modelos processam uma câmara de cada vez; com as duas, cada uma metade das vezes (em CPU, menos de uma por segundo por câmara; com GPU, várias). Nos trechos, as imagens não processadas ficam gravadas na mesma.
 * **Sem janela (`-i`):** tudo igual, sem a janela (o RViz pode ser usado). Fechar a janela, **Q** ou **Esc** termina, como o `Ctrl + C`.
@@ -632,14 +633,25 @@ O segundo deve imprimir `GPU (CUDA)` nos três (sem o `-f compose.gpu.yaml`, `CP
 
 ### 3.12 Hora certa do PC (NTP)
 O enunciado pede o portátil com a hora certa (NTP) para os bags serem comparáveis: o `header.stamp` de cada imagem vem do relógio do PC, e um relógio errado desalinha estes bags dos de outros grupos (parte 2: fusão de sensores).
-* **Uma vez, no PC do veículo** (o `systemd-timesyncd` já vem no Ubuntu):
+* **Uma vez, no PC do veículo** (o `systemd-timesyncd` já vem no Ubuntu): `sudo timedatectl set-ntp true`.
+* **O `timedatectl` não chega:** `System clock synchronized: yes` só diz que o serviço sincronizou alguma vez. Na sessão de 27/11/2026 dizia `yes` com o relógio **1,2 s atrasado**.
+* **Medição (`relogio.py`, só com o `python3`, no Ubuntu e no Docker):** pergunta a hora a vários servidores NTP (`pt.pool.ntp.org` e `pool.ntp.org`, todos os endereços; ou `SERVIDOR_NTP`, separados por vírgulas), 4 vezes a cada um, e fica a resposta de menor atraso. Cada resposta dá o **desvio** e a **incerteza** (metade do atraso da rede mais a do próprio servidor, a "distância de sincronização" do NTP). Os servidores juntam-se como no NTP (algoritmo de Marzullo): conta o intervalo comum à maioria, e um servidor errado fica de fora.
+
+  | Resultado | Quando |
+  |---|---|
+  | **sincronizado** | \|desvio\| + incerteza ≤ 100 ms: certo mesmo no pior caso |
+  | **NÃO sincronizado** | \|desvio\| − incerteza > 100 ms: errado mesmo no melhor caso (ex. `o relógio do PC está 1.21 s atrasado (± 56 ms, 4 de 4 servidores NTP)`) |
+  | **não verificado** | a incerteza não deixa decidir (rede lenta), os servidores não concordam, ou sem rede |
+
+  100 ms é o limite porque as câmaras dão uma imagem a cada ~33 ms.
+* **A cada arranque ao vivo:** o `scripts/online.sh` mede no Ubuntu. Se o relógio estiver errado, pergunta `Acertar o relógio agora? [S/n]` (pede a palavra-passe de administrador): liga e reinicia o serviço NTP do sistema e mede de novo; se ainda estiver errado, acerta-o pelo desvio medido (`relogio.py --acertar`). Se continuar errado, pergunta `Continuar mesmo assim? [s/N]` (`IGNORAR_RELOGIO=1` para não perguntar). Dentro do Docker, o `relogio.py` mede outra vez, e é esse resultado que fica gravado.
+* **À mão** (com internet, ex. a partilha do telemóvel):
   ```bash
-  sudo timedatectl set-ntp true
-  timedatectl                      # deve dizer: System clock synchronized: yes  e  NTP service: active
+  python3 src/va_g05/va_g05/relogio.py -v                  # mede e mostra cada servidor
+  sudo python3 src/va_g05/va_g05/relogio.py --acertar      # acerta pelo desvio medido
   ```
-* **Antes de sair**, com internet (ex. a partilha do telemóvel), confirme com `timedatectl`. Sem internet, o relógio afasta-se devagar (bem menos de um segundo em algumas horas).
-* **A cada arranque ao vivo:** o `scripts/online.sh` vê no `timedatectl` se está sincronizado e, se não, pergunta `Continuar mesmo assim? [s/N]` (`IGNORAR_RELOGIO=1` para não perguntar); dentro do Docker, o `relogio.py` mede o desvio face a `pool.ntp.org` (ou `SERVIDOR_NTP`), se houver rede, e avisa acima de 100 ms (`ATENÇÃO - relógio do PC NÃO sincronizado ...`).
-* **Fica guardado** no bag (`sessao_inicio` em `/processamento/trechos`), no `resumo_online.json` e no resumo, e o offline copia-o para o `ensaio.json` (linha **Relógio do PC**): sabe-se sempre se os instantes de um bag são de confiança.
+  Sem internet, o relógio afasta-se devagar (bem menos de um segundo em algumas horas): meça antes de sair.
+* **Fica guardado** no bag (`sessao_inicio` em `/processamento/trechos`: o desvio, a incerteza e cada servidor), no `resumo_online.json` e no resumo, e o offline copia-o para o `ensaio.json` (linha **Relógio do PC**): sabe-se sempre se os instantes de um bag são de confiança.
 
 ### 3.13 RViz e outras formas de ver os dados
 * **RViz:** `--rviz` (ao vivo ou com `--bag`) abre o RViz com o `src/va_g05/config/g05.rviz`: as imagens (`/camara<N>/image_raw`, para confirmar a taxa e o `frame_id`, passo 3 do enunciado), o **TF** das câmaras, a **grelha local** e o **caminho do A\***, vistos de cima no `base_link`. Fechá-lo não termina a sessão. Para ver os desenhos, troque o tópico de uma imagem para `/camara<N>/processamento/imagem_anotada`.
@@ -673,6 +685,36 @@ O enunciado pede o portátil com a hora certa (NTP) para os bags serem comparáv
 * **A saída de faixa dá sempre `SEM LINHA`:** o CLRNet não está a detetar as linhas laterais, ou a montagem está errada (5.4.8).
 * **`No space left on device` numa câmara:** largura de banda USB; portas de lados diferentes (3.4).
 * **Poucas deteções por segundo:** a GPU (3.3), **D** num trecho, ou `-i`; num PC fraco, `--sem-processamento` e o offline.
+
+#### Ecrã preto ou PC bloqueado quando começa a deteção
+
+O modo `--sem-processamento` grava sem carregar os modelos. Na deteção, o YOLOv8n, o CLRNet e o YOLOP têm três sessões ONNX e partilham a VRAM; correm em sequência para cada imagem. Se o bloqueio ocorrer também em reprodução, use um bag curto para testar sem câmaras. Reconstrua primeiro a imagem com `docker compose build` para incluir as opções abaixo.
+
+No Linux, compare o mesmo trecho com uma câmara, a meia velocidade e sem visualizador:
+
+```bash
+bag=/caminho/para/trecho.mcap
+USAR_GPU=0 bash scripts/online.sh --bag "$bag" --camara 5 --taxa 0.5 -i
+USAR_GPU=auto CUDA_MEMORIA_REDUZIDA=1 bash scripts/online.sh --bag "$bag" --camara 5 --taxa 0.5 -i
+```
+
+No Windows com Docker Desktop, use o mesmo procedimento em reprodução. A segunda execução requer o backend WSL 2 e uma imagem construída com o pacote de GPU (passo 5 da secção 3.3).
+
+```powershell
+$env:BAG = "sessao/trecho.mcap"  # caminho dentro de data/
+$env:CAMARAS_ATIVAS = "5"
+$env:TAXA = "0.5"
+docker compose -f compose.windows.yaml build
+$env:USAR_GPU = "0"
+docker compose -f compose.windows.yaml --profile reproduzir up --abort-on-container-exit
+$env:USAR_GPU = "auto"
+$env:CUDA_MEMORIA_REDUZIDA = "1"
+docker compose -f compose.windows.yaml -f compose.gpu.yaml --profile reproduzir up --abort-on-container-exit
+```
+
+O modo de memória reduzida usa uma pesquisa mais leve dos algoritmos cuDNN e pede menos memória temporária para as convoluções. Pode alterar a frequência de deteção. Confirme no terminal os três dispositivos (`CPU` ou `GPU (CUDA)`). Se o ensaio com CUDA for estável, teste à velocidade normal e depois com as duas câmaras. Compare `deteccoes_por_segundo` por câmara no `resumo_online.json` à mesma velocidade. No Linux, a mesma opção funciona ao vivo com `CUDA_MEMORIA_REDUZIDA=1 bash scripts/online.sh 5 8 -i`.
+
+Se o PC continuar a bloquear, anote a hora e o último modelo mostrado no terminal. No Ubuntu, consulte o arranque anterior com `journalctl -k -b -1` e procure `NVRM`, `Xid`, `oom` ou `thermal`. No Windows, consulte o Histórico de Fiabilidade (`perfmon /rel`) e o log **Sistema** do Visualizador de Eventos nessa hora. Um bloqueio do anfitrião pode envolver o controlador gráfico, temperatura ou alimentação. Os registos ajudam a orientar o diagnóstico. [ONNX Runtime CUDA](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) · [Docker Desktop GPU](https://docs.docker.com/desktop/features/gpu/) · [NVIDIA Xid](https://docs.nvidia.com/deploy/xid-errors/latest/index.html) · [Windows TDR](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/timeout-detection-and-recovery)
 
 ---
 
@@ -752,7 +794,7 @@ pip install -r requirements.txt
 
 **Em cada imagem:** lê e descodifica o JPEG → corrige a distorção (secção 2) → deteta linhas (5.1), área circulável (5.3) e objetos (5.2) na imagem corrigida, ainda sem desenhos → regista, se for o caso (4.6) → desenha a estrada, as linhas, os objetos e o painel com o `painel.py`, o mesmo do online (3.7) e da reprodução (4.8).
 
-**Câmaras:** por omissão, todas as do bag; com as duas, **lado a lado, a 5 à esquerda e a 8 à direita**, cada uma com o seu painel.
+**Câmaras:** por omissão, todas as do bag; com as duas, **lado a lado, a 5 à esquerda e a 8 à direita**, cada uma com o seu painel. As câmaras olham para trás: no ecrã, cada imagem aparece **espelhada, como num retrovisor**, e o próprio carro fica ao centro, entre as duas (o que está à esquerda do carro aparece à esquerda, como na vista de cima). É só no desenho (`visual.ESPELHAR`): as deteções, a grelha, os avisos e o que fica gravado usam a imagem original.
 
 | Opção | Processa |
 |---|---|
@@ -1016,7 +1058,7 @@ Correm sobre a imagem corrigida e **antes** de qualquer desenho, para os desenho
 | Ligar/desligar cada modelo | opções `--sem-objetos`, `--sem-linhas`, `--sem-estrada`, `-v` e teclas **O**, **L**, **E**, **V** | correm sempre os três |
 | Confiança mínima | `--conf-objetos` (0.25), `--conf-linhas` (0.4), `--conf-estrada` (classe mais provável) | os mesmos valores por omissão |
 | Classes do YOLO | `--classes-objetos` (por omissão, `CLASSES_ESTRADA` do `objetos.py`) | `CLASSES_ESTRADA` do `objetos.py` |
-| Corte do topo nas linhas | `--corte-linhas` (por omissão, o do `src/va_g05/modelos/linhas.json`) | o do `src/va_g05/modelos/linhas.json` |
+| Corte do topo nas linhas | `--corte-linhas` (por omissão, o `corte_linhas` de cada câmara no `montagem_camaras.yaml`: 0.16 na 5, 0.46 na 8, 5.4.8) | o `corte_linhas` de cada câmara |
 | CPU ou GPU | `onnxruntime` ou `onnxruntime-gpu` no `venv` (4.5) | escolhido pelo `scripts/online.sh` (3.3, 3.6) |
 
 Os exemplos usam o `processar_bag.py`, onde se mudam os parâmetros; para mudar um valor por omissão nos dois modos, altere-o no módulo (`CLASSES_ESTRADA` no `objetos.py`, `src/va_g05/modelos/linhas.json` nas linhas).
@@ -1032,8 +1074,8 @@ python offline/processar_bag.py <bag>.mcap --camara 5 --corte-linhas 0.5    # ig
 python offline/processar_bag.py <bag>.mcap --camara 5 --conf-linhas 0.2     # mostrar linhas com menos confiança
 python offline/processar_bag.py <bag>.mcap --camara 5 --sem-linhas          # sem as linhas (tecla L no vídeo)
 ```
-* O terminal diz `Deteção de linhas: ATIVADA (CLRNet ResNet34, ..., CPU, corte do topo 46%, confiança mínima 0.4)` (ou `GPU (CUDA)`); as linhas aparecem a amarelo. Funciona em Windows, Linux e macOS, sem o UnLanedet nem PyTorch.
-* **`--corte-linhas`**: o modelo só vê a parte de baixo da imagem (no CULane corta-se 46% em cima); se as linhas saírem mal posicionadas, experimente 0.3 a 0.6.
+* O terminal diz `Deteção de linhas: ATIVADA (CLRNet ResNet34, ..., CPU, corte do topo 46% do modelo; nas câmaras do carro, o corte_linhas de cada uma, confiança mínima 0.4)` (ou `GPU (CUDA)`) e, para cada câmara, `Câmara 5: linhas com o corte do topo em 16%`; as linhas aparecem a amarelo. Funciona em Windows, Linux e macOS, sem o UnLanedet nem PyTorch.
+* **`--corte-linhas`**: o modelo só vê a parte de baixo da imagem (no CULane corta-se 46% em cima, no horizonte); dado, vale para todas as câmaras, em vez do `corte_linhas` de cada uma (5.4.8). Se as linhas saírem mal posicionadas, experimente 0.1 a 0.6.
 * **`--conf-linhas`** (0.4, o valor da avaliação do modelo): 0.2 a 0.3 mostra linhas de que o modelo duvida (útil fora das condições de 5.1.5), mas também mais linhas falsas; abaixo de 0.1 não é útil.
 * Sem o `linhas.onnx` ou o `onnxruntime`, o script avisa e continua sem linhas. Velocidade e GPU: 4.5.
 
@@ -1101,7 +1143,7 @@ deactivate
 #### 5.1.5 Condições de utilização e limitações
 Treinado no CULane (câmara no carro, virada para a frente, em estrada), só funciona bem em imagens parecidas:
 * **Câmara virada para a frente**, à altura de um carro e alinhada com a estrada.
-* **Horizonte a meio da imagem ou acima** (ignora 46% em cima, onde no CULane está o céu); noutra montagem, ajuste o `--corte-linhas` (ex. 0.35 com o horizonte mais acima).
+* **Horizonte a meio da imagem ou acima** (ignora 46% em cima, onde no CULane está o céu); noutra montagem, ajuste o corte (`corte_linhas` de cada câmara no `montagem_camaras.yaml`, ou `--corte-linhas`). Nas câmaras laterais o horizonte está a 12% (5) e 19% (8) da imagem: ver 5.4.8.
 * **Deteta** linhas pintadas **no sentido da estrada** (contínuas ou tracejadas), até 4 (as junto ao veículo); sem pintura, prevê a posição provável, com menos confiança. **Não deteta** linhas atravessadas (passadeiras, linhas de paragem), setas ou outras marcas; lancis e bermas só às vezes, com confiança baixa.
 * **Exemplo:** com a câmara num passeio, baixa e na diagonal para uma passadeira, `LINHAS: 0` (máximo 0.27, no lancil). O programa funciona; a imagem é que não corresponde ao treino.
 * Uma calibração errada também prejudica. Fora destas condições (outra posição, pistas, pouca luz), é preciso afinar o modelo com imagens próprias e exportá-lo de novo (5.1.4).
@@ -1203,23 +1245,24 @@ As câmaras do G5 fazem de **retrovisores** (de um carro autónomo, que não pod
   | Valor | De onde vem |
   |---|---|
   | **0 livre** | chão visto que o **YOLOP** marca como área circulável (cada quadrado da grelha é projetado na imagem e lê-se a máscara nesse píxel) |
-  | **100 ocupado** | chão visto que **não** é área circulável (passeio, berma, obstáculos) e a "pegada" de cada **veículo ou peão** do YOLO: o meio da base da caixa projetado no chão (a frente do objeto; visto de lado, corrigido meia largura para o lado de lá) e, a partir daí, um retângulo **alinhado com a estrada**, com a largura e o comprimento típicos (carro 1,8 x 4,5 m, camião 2,5 x 8 m, autocarro 2,6 x 10 m, mota 0,8 x 2 m, bicicleta 0,7 x 1,8 m, peão 0,6 x 0,6 m). Uma caixa cortada pela borda esquerda ou direita da imagem não dá posição (só se vê parte do objeto) |
+  | **100 ocupado** | chão visto que **não** é área circulável (passeio, berma, obstáculos) e a "pegada" de cada **veículo ou peão** do YOLO: o meio da base da caixa projetado no chão (a frente do objeto; visto de lado, corrigido meia largura para o lado de lá) e, a partir daí, um retângulo **alinhado com a estrada**, com a largura e o comprimento típicos (carro 1,8 x 4,5 m, camião 2,5 x 8 m, autocarro 2,6 x 10 m, mota 0,8 x 2 m, bicicleta 0,7 x 1,8 m, peão 0,6 x 0,6 m). Uma caixa cortada pela borda esquerda ou direita da imagem só dá posição nos dois casos de 5.4.5, pontos 4 e 5 (quem vem atrás e quem já está ao lado) |
   | **-1 desconhecido** | o que nenhuma câmara vê: fora do campo de visão, acima do horizonte, mais longe do que `distancia_maxima` (25 m) ou mais perto do que `distancia_minima` (2,5 m, onde a câmara vê o próprio carro), o chão escondido atrás de um veículo, e a parte de uma câmara desligada (tecla **D**) ou sem imagem há mais de 1 s |
 
   O contorno do carro fica livre (é onde o planeador começa). As **linhas** não entram na grelha (numa mudança de faixa atravessam-se); são projetadas à parte e aparecem na vista de cima (amarelo), para validar a montagem. As duas câmaras juntam-se: ocupado ganha a livre, livre ganha a desconhecido.
 * **`header.stamp` da grelha = instante da imagem** que lhe deu origem (como pede o contrato): o planeador sabe a idade da informação.
 
 #### 5.4.2 Posição das câmaras: `src/va_g05/config/montagem_camaras.yaml`
-Lido pelo online (TF e grelha) e pelo offline (vista de cima). Os valores são os do G5 e **devem ser medidos no carro e corrigidos**:
+Lido pelo online (TF e grelha) e pelo offline (vista de cima). A rotação e a inclinação foram **medidas no vídeo real** (5.4.8); a posição (`x`, `y`, `z`) ainda é a estimada e **deve ser medida no carro**:
 
 | Campo (por câmara: `"5"` esquerda, `"8"` direita) | Valor | Significado |
 |---|---|---|
 | `lado` | `esquerda` / `direita` | de que lado do carro está |
 | `sentido` | `tras` | para onde olha antes de rodar (`tras` como um retrovisor, ou `frente`) |
 | `x`, `y`, `z` | 1.55, ±0.60, 1.75 m | posição no `base_link`: à frente do eixo traseiro (~10 cm atrás dos retrovisores), para o lado (+ esquerda) e altura ao chão (tejadilho + suporte) |
-| `rotacao_para_fora_graus` | 12 | quanto roda para fora do carro, a partir de "olhar para trás" (yaw) |
-| `inclinacao_baixo_graus` | 15 | quanto aponta para baixo (pitch) |
+| `rotacao_para_fora_graus` | 20,5 (5) / 20,25 (8) | quanto roda para fora do carro, a partir de "olhar para trás" (yaw); era 12 (estimado) |
+| `inclinacao_baixo_graus` | 16,25 (5) / 15,25 (8) | quanto aponta para baixo (pitch); era 15 (estimado) |
 | `rotacao_eixo_graus` | 0 | rotação em torno do eixo ótico (roll; 0 = horizonte nivelado) |
+| `mascara_carro` | contorno em píxeis (imagem corrigida, 640×480) | a parte da imagem que mostra o **próprio carro** (barra do tejadilho, suportes, carroçaria): as células da grelha que lá caem ficam desconhecidas, e as caixas do YOLO com mais de metade lá dentro (o próprio carro detetado como `car` / `truck`) não contam na grelha nem nos avisos |
 
 Outros campos: `grupo` (`g05`), `frame_carro` (`base_link`), `carro` (frente 3,0 m, trás -0,6 m, largura 1,5 m, para o contorno) e `grelha` (0,2 m; **x de -30 a 10 m**, porque as câmaras olham para trás; y de -10 a 10 m; `distancia_maxima`, `distancia_minima`, `comprimento_veiculo`, `validade_s`).
 
@@ -1249,7 +1292,7 @@ A coluna **Avisos** diz a forma usada de cada lado (`esq. pelas linhas, dir. pel
 | Estado | Quando | Para a mudança de faixa |
 |---|---|---|
 | **LIVRE** | a zona é bem vista (mais de metade, e parte do ângulo morto), é circulável, não tem veículos e nenhum se aproxima depressa | pode mudar |
-| **OCUPADA** | há um veículo ou peão na zona (pegada do YOLO na grelha): `OCUPADA (a 10 m atrás)` ou `(no ângulo morto)` (a menos de 6 m atrás); **ou** um veículo da faixa ao lado, mesmo mais atrás (até 30 m), que chega junto do carro em menos de `ttc_mudanca_s` (4 s): `OCUPADA (aproxima-se: 2.5 s)` | **não** mudar |
+| **OCUPADA** | há um veículo ou peão na zona (pegada do YOLO na grelha): `OCUPADA (a 10 m atrás)` ou `(no ângulo morto)` (a menos de 6 m atrás); **ou** um veículo da faixa ao lado, mesmo mais atrás (até 30 m), que chega junto do carro em menos de `ttc_mudanca_s` (4 s): `OCUPADA (aproxima-se: 2.5 s)`. Continua OCUPADA durante `manter_ocupada_s` (1,5 s) depois de o último veículo deixar de ser visto: `OCUPADA (no ângulo morto, visto há 0.8 s)` (ver abaixo) | **não** mudar |
 | **SEM_FAIXA** | a zona vista é sobretudo não circulável (mais de 60%: passeio, berma) | não há faixa desse lado |
 | **SEM_INFORMACAO** | as câmaras veem pouco da zona ou do ângulo morto (câmara desligada com **D**, sem imagem recente, fora do campo de visão) ou, no modo `linhas`, não há linhas desse lado | não se sabe: **não** mudar |
 
@@ -1261,7 +1304,9 @@ A coluna **Avisos** diz a forma usada de cada lado (`esq. pelas linhas, dir. pel
               "a_aproximar": {"ttc_s": 2.4, "classe": "car", "x": -8.3}, "vista": 0.73, "vista_angulo_morto": 0.52},
  "direita":  {"estado": "LIVRE", "faixa": "centro", "zona": [...], "vista": 0.83, "vista_angulo_morto": 0.52}}
 ```
-`faixa`: como foi encontrada a faixa ao lado; `zona`: os 4 cantos (x, y); `distancia_m`: o x do veículo mais próximo (negativo = atrás do eixo traseiro); `a_aproximar`: o veículo da faixa ao lado que chega primeiro.
+`faixa`: como foi encontrada a faixa ao lado; `zona`: os 4 cantos (x, y); `distancia_m`: o x do veículo mais próximo (negativo = atrás do eixo traseiro); `a_aproximar`: o veículo da faixa ao lado que chega primeiro; `visto_ha_s` (só quando mantida): há quanto tempo foi visto o último veículo.
+
+**Veículo que nos ultrapassa:** as câmaras ficam a 1,55 m do eixo traseiro e olham para trás, por isso não veem o lado da **frente** do carro. Quando um veículo da faixa ao lado chega junto do carro, sai pela borda de fora da imagem (cortado: a posição vem do meio da base da caixa, 5.4.5, ponto 5) e, ao passar para a frente, deixa de ser visto enquanto ainda está ao nosso lado. Daí `manter_ocupada_s`, que também cobre as imagens em que a deteção falha. No vídeo real (autoestrada), antes disto a colisão dava PERIGO com o carro já ao lado e a mudança de faixa dizia LIVRE.
 
 #### 5.4.4 Aviso de saída de faixa (`aviso_saida_faixa.py`)
 Cada câmara vê a **linha da própria faixa junto ao carro** (o que se vê no retrovisor ao encostar à linha), projetada no chão e ajustada a uma reta (como em 5.4.3). Daí:
@@ -1274,7 +1319,26 @@ Cada câmara vê a **linha da própria faixa junto ao carro** (o que se vê no r
 | **PERTO** | a menos de `limiar_perto_m` (0,3 m) da linha |
 | **A_APROXIMAR** | a aproximar-se da linha, a menos de `tlc_aviso_s` (1 s) de lhe chegar |
 | **OK** | longe da linha e sem se aproximar (ex. `OK (1.0 m)`) |
-| **SEM_LINHA** | a linha desse lado não é vista (sem linhas pintadas, ou a deteção falhou) |
+| **SEM_LINHA** | nem a linha nem a berma desse lado são vistas, ou estão a mais de `distancia_max_m` (2,5 m) do carro |
+
+**Só a linha mais próxima conta:** de cada lado, a primeira linha quase paralela ao carro (até 4,4 m para o lado, 3 m atrás do eixo traseiro); se estiver a mais de `distancia_max_m` (2,5 m) do lado do carro, não é a da própria faixa e não conta.
+
+**Sem linha do CLRNet, a berma** (`usar_berma`): a borda da **área circulável** do YOLOP, procurada na grelha local para este aviso (não é desenhada). O CLRNet tem sempre prioridade, e a berma obedece à **mesma distância máxima** (2,5 m). Para cada x de 2 a 10 m atrás do carro, anda-se na grelha para o lado, a partir do eixo do carro, até o chão circulável acabar; os pontos ajustam-se a uma reta quase paralela ao carro. Salvaguardas (sem elas, na simulação com o vídeo real, um YOLOP que falhava o asfalto junto ao carro dava `A PISAR` falsos):
+* uma berma **nova** só conta com pelo menos 0,8 m de chão circulável antes dela; uma berma que **já se segue** precisa só de uma célula, a menos de 0,4 m da anterior (assim acompanha o carro a aproximar-se dela até a pisar);
+* um veículo ou chão não visto pelo caminho invalida esse x; pelo menos metade dos x tem de dar borda, a menos de 0,3 m da reta;
+* inclinação até 0,1 (quase paralela ao carro).
+
+O texto diz a fonte: `OK (1.4 m, berma)`, `A PISAR A BERMA`. No vídeo real (amostra, as mesmas deteções com e sem berma), percentagem de imagens em que o aviso tem uma linha (sem nenhum `PERTO`, `A APROXIMAR` ou `A PISAR` dado pela berma):
+
+| Trecho | Lado | Só CLRNet | Com a berma |
+|---|---|---|---|
+| 3 (autoestrada) | esquerda | 62% | 66% |
+| 3 (autoestrada) | direita | 3% | 22% |
+| 12 | esquerda | 34% | 58% |
+| 14 | direita | 26% | 58% |
+| 15 | direita | 40% | 70% |
+
+Nos outros casos destes trechos, a berma não acrescenta nada. A distância à berma é aproximada: a borda da área circulável do YOLOP não coincide exatamente com a linha pintada (na simulação, a menos de 0,3 m dela em 50 a 100% das imagens em que as duas existem).
 
 Com a faixa desse lado **OCUPADA** (5.4.3), a saída é **perigo**: `PERTO (0.1 m) + FAIXA OCUPADA`. Sem o estado do **pisca** (CAN do carro, ou de outro grupo), o aviso dispara também numa mudança de faixa voluntária. Numa cena sintética, com o carro a derivar 0,3 m/s para a esquerda: `OK (1.0 m)` → `OK (0.4 m)` → `PERTO (0.3 m)` → `PERTO (0.1 m)`; com um carro no ângulo morto à esquerda, `+ FAIXA OCUPADA`.
 
@@ -1283,8 +1347,10 @@ Com a faixa desse lado **OCUPADA** (5.4.3), a saída é **perigo**: `PERTO (0.1 
 #### 5.4.5 Aviso de colisão (`aviso_colisao.py`, `seguimento.py`)
 Sem medir distâncias nem velocidades, o risco vem do **tempo até contacto** (TTC) de cada objeto:
 1. **Seguimento** (`seguimento.py`): cada caixa do YOLO (veículos, peões, bicicletas) associa-se à da imagem anterior da mesma câmara que mais se lhe sobrepõe (IoU).
-2. **TTC:** um objeto que se aproxima fica maior na imagem; com s = altura da caixa, **TTC = s / (ds/dt) = 1 / (d ln s / dt)**, sem saber a distância nem a velocidade (o princípio dos avisos de colisão só com câmara). Calcula-se com uma reta de mínimos quadrados de ln(s) no último 1,5 s (para não reagir ao tremor de uma caixa), corrigida para o instante atual. Usa-se a altura, porque de lado a largura inclui o comprimento do veículo; uma caixa cortada pela borda não conta.
+2. **TTC:** um objeto que se aproxima fica maior na imagem; com s = altura da caixa, **TTC = s / (ds/dt) = 1 / (d ln s / dt)**, sem saber a distância nem a velocidade (o princípio dos avisos de colisão só com câmara). Calcula-se com uma reta de mínimos quadrados de ln(s) no último 1,5 s (para não reagir ao tremor de uma caixa), corrigida para o instante atual. Usa-se a altura, porque de lado a largura inclui o comprimento do veículo; uma caixa cortada pela borda de cima ou de baixo não conta (cortada só de lado, a altura é a real).
 3. **Zona** (pela posição aproximada e pelas faixas de 5.4.3): **atrás** (a própria faixa), **esquerda** / **direita** (as faixas ao lado, com o ângulo morto) ou **fora** (outras faixas, passeios, objetos sem posição). Um carro duas faixas ao lado, ou que vira, não dá aviso.
+4. **Quem vem atrás, na mesma faixa:** com as câmaras rodadas ~20° para fora, a própria faixa atrás do carro fica na borda da imagem do lado do carro, junto à barra do tejadilho; um veículo que se aproxima por trás aparece lá cortado (a menos de ~12 m). Aí a posição não vem da base da caixa (não se vê toda): a distância sai da **altura da caixa** (altura típica da classe: carro 1,5 m, camião e autocarro 3 m) e o objeto fica na própria faixa. Mais perto, a barra do tejadilho e o LiDAR traseiro tapam-no: as câmaras laterais **não veem bem a própria faixa logo atrás** (é o papel do LiDAR traseiro, 5.4.10).
+5. **Quem já está ao lado, na faixa ao lado:** aparece cortado pela borda **de fora** (a frente já saiu do campo de visão). A base da caixa é a das rodas do lado virado para o carro: o meio da base projetado no chão dá esse lado do veículo, e o centro fica meia largura para lá. No vídeo real, isto põe os carros que nos ultrapassam a 3 a 5 m para o lado (na faixa ao lado); com o canto da caixa na borda ficavam ~1 m mais para fora.
 
 | Nível | Quando |
 |---|---|
@@ -1311,7 +1377,24 @@ Um objeto que se afasta ou mantém a distância não tem TTC (com o carro a anda
 * **Vista de cima:** frente do carro para cima; cinzento = desconhecido, claro = livre, vermelho escuro = ocupado; o carro a verde, as câmaras a laranja, as linhas da faixa a amarelo, as zonas da faixa ao lado na cor do aviso (verde LIVRE, vermelho OCUPADA, laranja SEM FAIXA, cinzento SEM INFORMAÇÃO), os objetos seguidos como pontos (com o TTC) e a distância em x (m) à esquerda.
 
 #### 5.4.8 Afinar a montagem com a vista de cima
-Numa estrada reta, as **linhas da faixa projetadas** (amarelo) devem sair **paralelas ao carro** e a cerca de **3,5 m** umas das outras:
+**Como foi medida a montagem atual (vídeo de 27/11/2026).**
+* **Rotação e inclinação:** o ponto de fuga das linhas retas da estrada (bordas, linhas pintadas, rails) é a direção do carro na imagem. A mediana em ~300 imagens por câmara deu (84, 57) px na câmara 5 e (546, 93) px na 8, o que corresponde a 20,5° para fora e 16,25° para baixo (5), e 20,25° e 15,25° (8). Com os 12° antes estimados, uma linha da faixa a 19 m atrás ficava ~2,5 m fora do sítio (dentro da nossa faixa); com os valores medidos, sai paralela ao carro.
+* **`mascara_carro`:** a mediana das imagens de cada câmara mostra só o que não muda, ou seja, o próprio carro; o contorno foi desenhado à volta dessa parte. Sem ela, ~1/3 das caixas do YOLO eram o próprio carro (barra do tejadilho, o LiDAR traseiro, o suporte da câmara de outro grupo), e o YOLOP marcava a carroçaria como "não circulável" junto ao carro: daí muitos `OCUPADA` e `SEM_FAIXA` falsos.
+* **Corte do topo no CLRNet (`corte_linhas` de cada câmara):** o CLRNet não vê a imagem inteira: deita fora uma faixa de cima e só procura linhas no resto. Foi treinado (CULane, câmara virada para a frente) a deitar fora 46%, o céu acima do horizonte, e aprendeu linhas que começam no topo do recorte e descem até ao fundo. Nestas câmaras, inclinadas ~16° para baixo, o horizonte está muito mais acima, e as duas não estão montadas exatamente da mesma forma: inclinação de 16,25° na 5 e 15,25° na 8, com o horizonte a 12% e a 19% da imagem. Também veem a estrada de forma diferente: a 5 (esquerda) vê a linha da faixa a atravessar a imagem; a 8 (direita), sobretudo a linha da berma junto ao carro. Por isso o corte foi **afinado para cada câmara, por iterações**: partiu-se do do CULane (46%), passou-se ao horizonte de cada uma e varreu-se de 12% a 46%, até aos valores finais, **16% na câmara 5 e 46% na câmara 8**. Percentagem de imagens com a linha da própria faixa (do lado da câmara, a 0,5 a 3 m do carro), em ~250 imagens por câmara de todos os trechos:
+
+  | Corte | 0.12 | 0.16 | 0.20 | 0.25 | 0.30 | 0.35 | 0.40 | 0.46 (CULane) |
+  |---|---|---|---|---|---|---|---|---|
+  | Câmara 5 (esquerda) | 10% | **13%** | 11% | 6% | 3% | 2% | — | 1% |
+  | Câmara 8 (direita) | 6% | 6% | — | 7% | 11% | 13% | 25% | **28%** |
+  | Câmara 5, autoestrada (trecho 3) | 42% | **50%** | 42% | 12% | 2% | 0% | — | 0% |
+  | Câmara 8, autoestrada (trecho 3) | 0% | 0% | — | 0% | 2% | 0% | 0% | **0%** |
+
+  Na câmara 5, o corte de 16% (entre 12%, que já deteta pedaços falsos junto à barra do tejadilho, e 25%, que perde a maior parte das linhas) é o melhor, também na autoestrada; com o do CULane, quase nunca deteta linhas. Na câmara 8, o do CULane (46%) é o melhor: fora da autoestrada, 33% das imagens contra 7% com 16%. Na autoestrada, a câmara 8 não deteta linhas com nenhum corte. `horizonte` (o de cada câmara, pela montagem) e `modelo` (o do `linhas.json`) também podem ser escolhidos.
+* **Cada câmara só dá as linhas do seu lado:** a câmara 5 também "via" linhas à direita do carro, a ~1 m dele: eram falsas (junto à barra do tejadilho) e punham a linha da faixa da direita no sítio errado (`decisao.py`).
+* **O que fica:** o CLRNet foi treinado com uma câmara virada para a frente; nestas, deteta sobretudo a linha ou o lancil mais perto da câmara, e falha muitas imagens (a faixa ao lado usa o `centro` quando não há linhas, 5.4.3). Para mais, é preciso afinar o modelo com imagens destas câmaras (5.1.4).
+* Se as câmaras forem montadas de outra forma, refaça as medições (ou afine com a vista de cima, abaixo).
+
+**Afinar com a vista de cima.** Numa estrada reta, as **linhas da faixa projetadas** (amarelo) devem sair **paralelas ao carro** e a cerca de **3,5 m** umas das outras:
 * linhas que **abrem ou fecham** com a distância: a inclinação (`inclinacao_baixo_graus`) ou a altura (`z`) estão erradas;
 * linhas **paralelas entre si, mas tortas** em relação ao carro: a rotação para fora (`rotacao_para_fora_graus`) está errada;
 * linhas com a **distância entre elas errada**: a altura (`z`) está errada (a escala é proporcional à altura).
@@ -1398,7 +1481,7 @@ Antes: o `venv` ativado (4.3); o `processar_bag.py` precisa do bag (4.2); os out
 | | `--conf-objetos X` | confiança mínima dos objetos, 0 a 1 (0.25) |
 | | `--classes-objetos "car,truck"` / `todas` | classes do YOLO (`CLASSES_ESTRADA` do `objetos.py`) |
 | | `--conf-linhas X` | confiança mínima das linhas, 0 a 1 (0.4) |
-| | `--corte-linhas X` | fração da imagem ignorada em cima nas linhas (0.46, do `linhas.json`) |
+| | `--corte-linhas X` | fração da imagem ignorada em cima nas linhas, em todas as câmaras (por omissão, o `corte_linhas` de cada câmara: 0.16 na 5, 0.46 na 8, 5.4.8) |
 | | `--conf-estrada X` | confiança mínima da estrada, 0.5 a 1 (classe mais provável) |
 | | `--sem-interface` | sem janela, o mais depressa possível; teclas no terminal |
 | | `--trechos "10-20,35.5-50,60-"` | regista só estes trechos (s desde o início da sessão; sem a opção: os do online) |
@@ -1445,7 +1528,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | | `-h` / `--help` | ajuda |
 | | `USAR_GPU=0` (antes do comando) | força CPU num PC com GPU |
 | | `DEVS_VIDEO="/dev/videoA /dev/videoB"` (antes do comando) | outros dispositivos (por omissão `/dev/video2 /dev/video4`) |
-| | `IGNORAR_RELOGIO=1` (antes do comando) | não pergunta se continua com o relógio dessincronizado (3.12) |
+| | `IGNORAR_RELOGIO=1` (antes do comando) | não propõe acertar o relógio nem pergunta se continua com ele errado (3.12) |
 | | `SERVIDOR_NTP=<servidor>` (antes do comando) | servidor para medir o desvio do relógio (`pool.ntp.org`) |
 | `bash scripts/trecho.sh` (3.7) | — | noutro terminal: começa/termina um trecho (sem janela) |
 | `bash scripts/alternar_camara.sh` (3.7) | — | noutro terminal: desliga/liga a câmara da direita (sem janela) |
@@ -1512,6 +1595,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | `docs/img/` | figuras e GIF para o README, o relatório e a apresentação | `tools/figura_bag.py`, `offline/metricas_referencia.py --figuras` | sim (as que forem usadas) |
 | `docs/referencia/<nome>/` | amostra, marcações (`anotacoes/*.json`) e métricas (`metricas.md`, `metricas.json`) | `offline/anotar_referencia.py`, `offline/metricas_referencia.py` | sim |
 | `data/referencia/<nome>/` | imagens da referência: original, referência, processamento e comparação | os mesmos | não |
+| `relatorio/` | imagens e notas só para o relatório (ex. `relatorio/imagens/corte_linhas/`, o corte do CLRNet de 5.4.8) | à mão | não (`.gitignore`) |
 
 A pasta `data/` pode ser outra (o disco externo): `DADOS` no `.env` (1.6).
 

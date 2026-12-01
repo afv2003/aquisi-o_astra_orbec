@@ -40,6 +40,7 @@ uso() {
     echo "  ex.: bash scripts/online.sh 5 8 -i --registar-tudo --percurso ua_ria"
     echo "  ex.: bash scripts/online.sh --bag data/g05_camaras_20261124_101500/g05_camaras_20261124_101500_0.mcap"
     echo "  Para forçar CPU num PC com GPU: USAR_GPU=0 bash scripts/online.sh 5 8"
+    echo "  Para reduzir o uso de memória CUDA: CUDA_MEMORIA_REDUZIDA=1 bash scripts/online.sh 5 8"
     echo "  Sem janela, para desligar/ligar a câmara da direita: bash scripts/alternar_camara.sh (noutro terminal)"
     exit 1
 }
@@ -92,9 +93,11 @@ export DADOS
 # --- Docker: CPU ou GPU NVIDIA (omissão: a GPU, se existir; forçar CPU com USAR_GPU=0) ---
 COMPOSE_FILES=(-f "$RAIZ/compose.yaml")
 ONNX_PKG="$(valor_env ONNX_PKG onnxruntime)"
+USAR_GPU="$(valor_env USAR_GPU auto)"
+export USAR_GPU
 if [ "$SEM_PROCESSAMENTO" = "1" ]; then
     echo "Hardware: sem processamento (os modelos não são usados)"
-elif [ "${USAR_GPU:-auto}" != "0" ] \
+elif [ "$USAR_GPU" != "0" ] \
     && command -v nvidia-smi >/dev/null 2>&1 \
     && nvidia-smi >/dev/null 2>&1 \
     && docker info 2>/dev/null | grep -qi nvidia; then
@@ -107,13 +110,14 @@ elif [ "${USAR_GPU:-auto}" != "0" ] \
            echo "  ONNX_PKG no .env e construa de novo a imagem (docker compose build; README, secção 3.3)." ;;
     esac
 else
-    if [ "${USAR_GPU:-auto}" = "0" ]; then
+    if [ "$USAR_GPU" = "0" ]; then
         echo "Hardware: CPU (forçado por USAR_GPU=0)"
     elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi >/dev/null 2>&1; then
         echo "Hardware: GPU NVIDIA encontrada, mas falta o NVIDIA Container Toolkit no Docker -> a usar CPU"
     else
         echo "Hardware detetado: CPU"
     fi
+    export USAR_GPU=0
 fi
 # o compose precisa destas variáveis em todos os modos (os serviços que não arrancam não as usam)
 export DEV_CAMARA5=/dev/null DEV_CAMARA8=/dev/null BAG="" PASTA_BAG="$DADOS" RELOGIO_NTP="" CAMARAS_ATIVAS=""
@@ -175,23 +179,53 @@ else
     [ "$SEM_PROCESSAMENTO" = "1" ] || servicos+=(planeador)
 
     # --- Relógio do PC: os instantes das imagens vêm dele (o enunciado pede a hora certa, por NTP) ---
+    # O timedatectl só diz se o serviço NTP sincronizou alguma vez; quem decide é a medição do desvio face
+    # a vários servidores NTP, com a sua incerteza (relogio.py, só com o python3 do Ubuntu). Se o relógio
+    # estiver errado, propõe acertá-lo (README, 3.12).
+    RELOGIO_NTP=""
     if command -v timedatectl >/dev/null 2>&1; then
         RELOGIO_NTP=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
-        NTP_LIGADO=$(timedatectl show -p NTP --value 2>/dev/null || true)
-        if [ "$RELOGIO_NTP" = "yes" ]; then
-            echo "Relógio do PC: sincronizado por NTP ($(date '+%Y-%m-%d %H:%M:%S %Z'))"
-        else
-            echo "ATENÇÃO: o relógio do PC NÃO está sincronizado por NTP (timedatectl: NTP=${NTP_LIGADO:-?})."
-            echo "  Os instantes das imagens vêm deste relógio: os bags não ficam comparáveis com os de outros PCs."
-            echo "  Com internet: sudo timedatectl set-ntp true ; espere um pouco e confirme com: timedatectl"
-            if [ -t 0 ] && [ "${IGNORAR_RELOGIO:-0}" != "1" ]; then
-                resposta=""
-                read -r -p "  Continuar mesmo assim? [s/N] " resposta || true
-                case "$resposta" in s|S|sim|Sim) ;; *) echo "Cancelado."; exit 1 ;; esac
-            fi
+    fi
+    export RELOGIO_NTP
+    RELOGIO_PY="$RAIZ/src/va_g05/va_g05/relogio.py"
+    perguntar_relogio=0
+    [ -t 0 ] && [ "${IGNORAR_RELOGIO:-0}" != "1" ] && perguntar_relogio=1
+    if command -v python3 >/dev/null 2>&1; then
+        codigo=0; python3 "$RELOGIO_PY" || codigo=$?
+        if [ "$codigo" = 1 ] && [ "$perguntar_relogio" = 1 ]; then
+            resposta=""
+            read -r -p "  Acertar o relógio agora (pede a palavra-passe de administrador)? [S/n] " resposta || true
+            case "$resposta" in
+                n|N|nao|não) ;;
+                *)
+                    # 1.º o serviço NTP do sistema (fica ligado e a acertar daqui em diante)
+                    sudo timedatectl set-ntp true 2>/dev/null || true
+                    if command -v chronyc >/dev/null 2>&1 && systemctl is-active --quiet chrony chronyd 2>/dev/null; then
+                        sudo chronyc -a makestep >/dev/null 2>&1 || true
+                    else
+                        sudo systemctl restart systemd-timesyncd 2>/dev/null || true
+                    fi
+                    echo "  A esperar pelo serviço NTP do sistema..."
+                    sleep 5
+                    codigo=0; python3 "$RELOGIO_PY" || codigo=$?
+                    # 2.º se ainda estiver errado: acertar pelo desvio medido
+                    if [ "$codigo" = 1 ]; then
+                        codigo=0; sudo env RELOGIO_NTP="$RELOGIO_NTP" python3 "$RELOGIO_PY" --acertar || codigo=$?
+                    fi
+                    RELOGIO_NTP=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
+                    ;;
+            esac
         fi
+        if [ "$codigo" = 1 ] && [ "$perguntar_relogio" = 1 ]; then
+            resposta=""
+            read -r -p "  Continuar mesmo assim (os instantes ficam errados)? [s/N] " resposta || true
+            case "$resposta" in s|S|sim|Sim) ;; *) echo "Cancelado."; exit 1 ;; esac
+        fi
+    elif [ "$RELOGIO_NTP" != "yes" ]; then
+        echo "ATENÇÃO: o relógio do PC NÃO está sincronizado por NTP (timedatectl); sem python3 para medir o desvio."
+        echo "  Com internet: sudo timedatectl set-ntp true ; espere um pouco e confirme com: timedatectl"
     else
-        echo "Aviso: sem timedatectl; o relógio é verificado só dentro do Docker (por NTP, se houver rede)."
+        echo "Relógio do PC: o timedatectl diz sincronizado (sem python3 para medir o desvio; o Docker mede-o)."
     fi
     export RELOGIO_NTP
     PERCURSO=$(printf '%s' "$PERCURSO" | tr -c 'A-Za-z0-9_-' '_')

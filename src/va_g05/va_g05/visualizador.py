@@ -286,7 +286,7 @@ def main():
                     frame = leitura_bag.imagem_bgr(msg)
                     if frame is None:
                         continue
-                    ecra[cam] = visual.compor(frame, [], info_painel(cam, p, 0, {}, False, sem_det=True))
+                    ecra[cam] = painel.compor_espelhada(frame, [], info_painel(cam, p, 0, {}, False, sem_det=True))
                     tamanho = frame.shape[1::-1]
                     novo = True
                     continue

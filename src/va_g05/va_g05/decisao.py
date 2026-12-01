@@ -13,6 +13,8 @@ offline (processar_bag.py, que os mostra na vista de cima), para os dois darem o
 Os parâmetros estão no config/montagem_camaras.yaml (secções grelha, aviso_faixa, aviso_saida_faixa,
 aviso_colisao e seguimento).
 """
+import numpy as np
+
 from . import aviso_colisao
 from . import aviso_faixa
 from . import aviso_saida_faixa
@@ -35,6 +37,7 @@ class DecisaoLocal:
         self.objetos = {}           # câmara -> (objetos seguidos, stamp_ns)
         self.geos = {}              # câmara -> GeometriaCamara (posição na vista de cima)
         self.alturas = {}           # câmara -> altura da imagem (px)
+        self.memoria_faixa = {}     # lado -> último OCUPADA (aviso_faixa: manter_ocupada_s)
 
     def _recentes(self, d, t_ns):
         v = self.grelha.validade_ns
@@ -45,16 +48,25 @@ class DecisaoLocal:
         {grelha, faixas, faixa, saida, colisao, linhas_chao, geos}."""
         cam = str(cam)
         g = self.grelha
+        # o próprio carro (barra do tejadilho, carroçaria) detetado como "car" / "truck": não conta
+        caixas = g.caixas_fora_do_carro(cam, caixas, largura_img, altura_img)
         g.atualizar(cam, k, largura_img, altura_img, t_ns, mascara_estrada, caixas)
         atual = g.combinada(t_ns)
-        geo = g.geometria(cam, k)[0]
+        geo = g.geometria(cam, k, largura_img, altura_img)[0]
         self.geos[cam] = geo
         self.alturas[cam] = altura_img
-        self.linhas[cam] = (g.linhas_no_chao(cam, k, linhas_img), t_ns)
+        # cada câmara só dá as linhas do seu lado: o que a câmara esquerda "vê" à direita do carro (e vice-
+        # versa) é longe, quase tapado pelo próprio carro, e no vídeo real eram sobretudo falsas (junto à
+        # barra do tejadilho), que punham uma linha da faixa a ~1 m do carro no outro lado
+        lado = self.montagem["camaras"].get(cam, {}).get("lado")
+        sinal = aviso_faixa.SINAL.get(lado)
+        self.linhas[cam] = ([pts for pts in g.linhas_no_chao(cam, k, linhas_img)
+                             if sinal is None or sinal * float(np.median(pts[:, 1])) > 0], t_ns)
         seg = self.seguidores.setdefault(cam, seguimento.Seguidor(self.p_seguimento))
         objs = seg.atualizar(caixas, t_ns, largura_img, altura_img)
         for o in objs:
-            pos = g.posicao_objeto(geo, o["caixa"], o["classe"], largura_img)   # aproximada (chão plano)
+            pos = g.posicao_objeto(geo, o["caixa"], o["classe"], largura_img,
+                                   self.montagem["camaras"].get(cam, {}).get("lado"), altura_img)   # aproximada
             o["x"], o["y"] = (round(float(pos[0]), 2), round(float(pos[1]), 2)) if pos else (None, None)
             o["camara"], o["stamp_ns"] = cam, int(t_ns)
         self.objetos[cam] = (objs, t_ns)
@@ -62,8 +74,10 @@ class DecisaoLocal:
         linhas = self._recentes(self.linhas, t_ns)
         faixas = self.faixas.atualizar(sum(linhas.values(), []), t_ns)
         objetos = sum(self._recentes(self.objetos, t_ns).values(), [])
-        faixa = aviso_faixa.avaliar(g, atual, g.veiculos(t_ns), self.p_faixa, faixas, objetos)
-        saida = self.saida.avaliar(self.faixas, t_ns, faixa)
+        veiculos = g.veiculos(t_ns)
+        faixa = aviso_faixa.avaliar(g, atual, veiculos, self.p_faixa, faixas, objetos, t_ns,
+                                    self.memoria_faixa)
+        saida = self.saida.avaliar(self.faixas, t_ns, faixa, g, atual, veiculos)   # linhas e, sem elas, a berma
         colisao = aviso_colisao.avaliar(objetos, faixas, self.p_colisao, self.p_faixa, g.carro, self.alturas)
         return {"grelha": atual, "faixas": faixas, "faixa": faixa, "saida": saida, "colisao": colisao,
                 "linhas_chao": linhas, "geos": {c: v for c, v in self.geos.items() if c in linhas}}
