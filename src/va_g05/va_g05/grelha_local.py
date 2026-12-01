@@ -133,7 +133,8 @@ class GrelhaLocal:
                 tapado |= dentro & (u >= x1) & (u <= x2) & (v >= y1) & (v <= y2)
         camada[tapado] = DESCONHECIDO
         veiculos = np.zeros((self.altura, self.largura), dtype=np.uint8)
-        for poligono in self.pegadas(geo, caixas, largura_img):
+        lado = self.montagem["camaras"].get(str(cam), {}).get("lado")
+        for poligono in self.pegadas(geo, caixas, largura_img, lado, altura_img):
             ii, jj = self.celulas(poligono[:, 0], poligono[:, 1])
             pts = np.stack([jj, ii], axis=1).round().astype(np.int32)
             cv2.fillPoly(camada, [pts], OCUPADO)
@@ -149,16 +150,29 @@ class GrelhaLocal:
         no chão; esse ponto fica na frente do objeto mas, visto de lado, perto da sua aresta interior (a
         mais próxima da câmara): o centro fica meia largura para o lado de lá, tanto mais quanto mais de
         lado é visto (seno do ângulo entre a linha de vista e o eixo do carro).
-        Uma caixa cortada pela borda esquerda ou direita da imagem não dá posição (só se vê parte do
-        objeto: o meio da caixa não é o do objeto), exceto pela borda do lado do carro (lado: "esquerda"
-        ou "direita", o da câmara): com as câmaras rodadas para fora, a própria faixa atrás do carro fica
+        Uma caixa cortada pela borda esquerda ou direita da imagem não dá posição pelo meio da base (só se
+        vê parte do objeto: o meio da caixa não é o do objeto). Com o lado da câmara (lado: "esquerda" ou
+        "direita") há duas exceções.
+        Pela borda do lado do carro: com as câmaras rodadas para fora, a própria faixa atrás do carro fica
         nessa borda, e um veículo que vem atrás, na mesma faixa, aparece lá cortado. Aí a distância sai da
         altura da caixa (altura típica da classe, ALTURA_OBJETO) e o objeto fica na própria faixa (y = 0).
+        Pela borda de fora (a que olha para o lado do carro) aparece cortado um veículo que já está ao lado,
+        na faixa ao lado (a frente dele saiu do campo de visão). A base da caixa é a das rodas desse lado, o
+        virado para o carro: o meio da base projetado no chão dá esse lado, e o centro fica meia largura
+        para o lado de lá; x é esse ponto (a frente, que não se vê, está mais à frente). O canto da caixa na
+        borda não serve: no vídeo real punha o veículo ~1 m mais para fora (aí a base da caixa não é o chão).
         """
         x1, y1, x2, y2 = caixa[:4]
         if largura_img is not None and (x1 <= 2 or x2 >= largura_img - 3):
-            interior = (lado == "esquerda" and x1 <= 2 and x2 < largura_img - 3) or \
-                       (lado == "direita" and x2 >= largura_img - 3 and x1 > 2)
+            esq, dir_ = x1 <= 2, x2 >= largura_img - 3
+            interior = (lado == "esquerda" and esq and not dir_) or (lado == "direita" and dir_ and not esq)
+            exterior = (lado == "esquerda" and dir_ and not esq) or (lado == "direita" and esq and not dir_)
+            if exterior:
+                xs, ys, ok = geo.pixel_para_chao(np.array([(x1 + x2) / 2.0]), np.array([float(y2)]))
+                if not ok[0] or geo.distancia(xs, ys)[0] > self.dist_max:
+                    return None
+                y0 = float(ys[0])
+                return float(xs[0]), y0 + np.sign(y0 - geo.t[1]) * LARGURA_OBJETO.get(classe, 1.0) / 2
             if not interior or altura_img is None or y1 <= 2 or y2 >= altura_img - 3 or y2 - y1 < 8:
                 return None
             d = float(geo.k[1, 1]) * ALTURA_OBJETO.get(classe, 1.5) / float(y2 - y1)   # distância à câmara
@@ -174,7 +188,7 @@ class GrelhaLocal:
         larg = LARGURA_OBJETO.get(classe, 1.0)
         return x0, y0 + np.sign(dy) * larg / 2 * seno
 
-    def pegadas(self, geo, caixas, largura_img=None):
+    def pegadas(self, geo, caixas, largura_img=None, lado=None, altura_img=None):
         """
         Polígonos (x, y) no chão ocupados pelos objetos: a partir da posição aproximada (posicao_objeto),
         um retângulo alinhado com a estrada (paralelo ao carro: os veículos andam na mesma direção), com a
@@ -188,7 +202,7 @@ class GrelhaLocal:
             comp = OBJETOS_OCUPAM.get(classe)
             if comp is None:
                 continue
-            pos = self.posicao_objeto(geo, caixa, classe, largura_img)
+            pos = self.posicao_objeto(geo, caixa, classe, largura_img, lado, altura_img)
             if pos is None:
                 continue                                   # base acima do horizonte ou muito longe
             comp = self.comp_veiculo if classe == "car" else comp

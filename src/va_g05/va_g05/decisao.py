@@ -35,6 +35,7 @@ class DecisaoLocal:
         self.objetos = {}           # câmara -> (objetos seguidos, stamp_ns)
         self.geos = {}              # câmara -> GeometriaCamara (posição na vista de cima)
         self.alturas = {}           # câmara -> altura da imagem (px)
+        self.memoria_faixa = {}     # lado -> último OCUPADA (aviso_faixa: manter_ocupada_s)
 
     def _recentes(self, d, t_ns):
         v = self.grelha.validade_ns
@@ -65,7 +66,8 @@ class DecisaoLocal:
         linhas = self._recentes(self.linhas, t_ns)
         faixas = self.faixas.atualizar(sum(linhas.values(), []), t_ns)
         objetos = sum(self._recentes(self.objetos, t_ns).values(), [])
-        faixa = aviso_faixa.avaliar(g, atual, g.veiculos(t_ns), self.p_faixa, faixas, objetos)
+        faixa = aviso_faixa.avaliar(g, atual, g.veiculos(t_ns), self.p_faixa, faixas, objetos, t_ns,
+                                    self.memoria_faixa)
         saida = self.saida.avaliar(self.faixas, t_ns, faixa)
         colisao = aviso_colisao.avaliar(objetos, faixas, self.p_colisao, self.p_faixa, g.carro, self.alturas)
         return {"grelha": atual, "faixas": faixas, "faixa": faixa, "saida": saida, "colisao": colisao,

@@ -1230,7 +1230,7 @@ As câmaras do G5 fazem de **retrovisores** (de um carro autónomo, que não pod
   | Valor | De onde vem |
   |---|---|
   | **0 livre** | chão visto que o **YOLOP** marca como área circulável (cada quadrado da grelha é projetado na imagem e lê-se a máscara nesse píxel) |
-  | **100 ocupado** | chão visto que **não** é área circulável (passeio, berma, obstáculos) e a "pegada" de cada **veículo ou peão** do YOLO: o meio da base da caixa projetado no chão (a frente do objeto; visto de lado, corrigido meia largura para o lado de lá) e, a partir daí, um retângulo **alinhado com a estrada**, com a largura e o comprimento típicos (carro 1,8 x 4,5 m, camião 2,5 x 8 m, autocarro 2,6 x 10 m, mota 0,8 x 2 m, bicicleta 0,7 x 1,8 m, peão 0,6 x 0,6 m). Uma caixa cortada pela borda esquerda ou direita da imagem não dá posição (só se vê parte do objeto) |
+  | **100 ocupado** | chão visto que **não** é área circulável (passeio, berma, obstáculos) e a "pegada" de cada **veículo ou peão** do YOLO: o meio da base da caixa projetado no chão (a frente do objeto; visto de lado, corrigido meia largura para o lado de lá) e, a partir daí, um retângulo **alinhado com a estrada**, com a largura e o comprimento típicos (carro 1,8 x 4,5 m, camião 2,5 x 8 m, autocarro 2,6 x 10 m, mota 0,8 x 2 m, bicicleta 0,7 x 1,8 m, peão 0,6 x 0,6 m). Uma caixa cortada pela borda esquerda ou direita da imagem só dá posição nos dois casos de 5.4.5, pontos 4 e 5 (quem vem atrás e quem já está ao lado) |
   | **-1 desconhecido** | o que nenhuma câmara vê: fora do campo de visão, acima do horizonte, mais longe do que `distancia_maxima` (25 m) ou mais perto do que `distancia_minima` (2,5 m, onde a câmara vê o próprio carro), o chão escondido atrás de um veículo, e a parte de uma câmara desligada (tecla **D**) ou sem imagem há mais de 1 s |
 
   O contorno do carro fica livre (é onde o planeador começa). As **linhas** não entram na grelha (numa mudança de faixa atravessam-se); são projetadas à parte e aparecem na vista de cima (amarelo), para validar a montagem. As duas câmaras juntam-se: ocupado ganha a livre, livre ganha a desconhecido.
@@ -1277,7 +1277,7 @@ A coluna **Avisos** diz a forma usada de cada lado (`esq. pelas linhas, dir. pel
 | Estado | Quando | Para a mudança de faixa |
 |---|---|---|
 | **LIVRE** | a zona é bem vista (mais de metade, e parte do ângulo morto), é circulável, não tem veículos e nenhum se aproxima depressa | pode mudar |
-| **OCUPADA** | há um veículo ou peão na zona (pegada do YOLO na grelha): `OCUPADA (a 10 m atrás)` ou `(no ângulo morto)` (a menos de 6 m atrás); **ou** um veículo da faixa ao lado, mesmo mais atrás (até 30 m), que chega junto do carro em menos de `ttc_mudanca_s` (4 s): `OCUPADA (aproxima-se: 2.5 s)` | **não** mudar |
+| **OCUPADA** | há um veículo ou peão na zona (pegada do YOLO na grelha): `OCUPADA (a 10 m atrás)` ou `(no ângulo morto)` (a menos de 6 m atrás); **ou** um veículo da faixa ao lado, mesmo mais atrás (até 30 m), que chega junto do carro em menos de `ttc_mudanca_s` (4 s): `OCUPADA (aproxima-se: 2.5 s)`. Continua OCUPADA durante `manter_ocupada_s` (1,5 s) depois de o último veículo deixar de ser visto: `OCUPADA (no ângulo morto, visto há 0.8 s)` (ver abaixo) | **não** mudar |
 | **SEM_FAIXA** | a zona vista é sobretudo não circulável (mais de 60%: passeio, berma) | não há faixa desse lado |
 | **SEM_INFORMACAO** | as câmaras veem pouco da zona ou do ângulo morto (câmara desligada com **D**, sem imagem recente, fora do campo de visão) ou, no modo `linhas`, não há linhas desse lado | não se sabe: **não** mudar |
 
@@ -1289,7 +1289,9 @@ A coluna **Avisos** diz a forma usada de cada lado (`esq. pelas linhas, dir. pel
               "a_aproximar": {"ttc_s": 2.4, "classe": "car", "x": -8.3}, "vista": 0.73, "vista_angulo_morto": 0.52},
  "direita":  {"estado": "LIVRE", "faixa": "centro", "zona": [...], "vista": 0.83, "vista_angulo_morto": 0.52}}
 ```
-`faixa`: como foi encontrada a faixa ao lado; `zona`: os 4 cantos (x, y); `distancia_m`: o x do veículo mais próximo (negativo = atrás do eixo traseiro); `a_aproximar`: o veículo da faixa ao lado que chega primeiro.
+`faixa`: como foi encontrada a faixa ao lado; `zona`: os 4 cantos (x, y); `distancia_m`: o x do veículo mais próximo (negativo = atrás do eixo traseiro); `a_aproximar`: o veículo da faixa ao lado que chega primeiro; `visto_ha_s` (só quando mantida): há quanto tempo foi visto o último veículo.
+
+**Veículo que nos ultrapassa:** as câmaras ficam a 1,55 m do eixo traseiro e olham para trás, por isso não veem o lado da **frente** do carro. Quando um veículo da faixa ao lado chega junto do carro, sai pela borda de fora da imagem (cortado: a posição vem do meio da base da caixa, 5.4.5, ponto 5) e, ao passar para a frente, deixa de ser visto enquanto ainda está ao nosso lado. Daí `manter_ocupada_s`, que também cobre as imagens em que a deteção falha. No vídeo real (autoestrada), antes disto a colisão dava PERIGO com o carro já ao lado e a mudança de faixa dizia LIVRE.
 
 #### 5.4.4 Aviso de saída de faixa (`aviso_saida_faixa.py`)
 Cada câmara vê a **linha da própria faixa junto ao carro** (o que se vê no retrovisor ao encostar à linha), projetada no chão e ajustada a uma reta (como em 5.4.3). Daí:
@@ -1314,6 +1316,7 @@ Sem medir distâncias nem velocidades, o risco vem do **tempo até contacto** (T
 2. **TTC:** um objeto que se aproxima fica maior na imagem; com s = altura da caixa, **TTC = s / (ds/dt) = 1 / (d ln s / dt)**, sem saber a distância nem a velocidade (o princípio dos avisos de colisão só com câmara). Calcula-se com uma reta de mínimos quadrados de ln(s) no último 1,5 s (para não reagir ao tremor de uma caixa), corrigida para o instante atual. Usa-se a altura, porque de lado a largura inclui o comprimento do veículo; uma caixa cortada pela borda de cima ou de baixo não conta (cortada só de lado, a altura é a real).
 3. **Zona** (pela posição aproximada e pelas faixas de 5.4.3): **atrás** (a própria faixa), **esquerda** / **direita** (as faixas ao lado, com o ângulo morto) ou **fora** (outras faixas, passeios, objetos sem posição). Um carro duas faixas ao lado, ou que vira, não dá aviso.
 4. **Quem vem atrás, na mesma faixa:** com as câmaras rodadas ~20° para fora, a própria faixa atrás do carro fica na borda da imagem do lado do carro, junto à barra do tejadilho; um veículo que se aproxima por trás aparece lá cortado (a menos de ~12 m). Aí a posição não vem da base da caixa (não se vê toda): a distância sai da **altura da caixa** (altura típica da classe: carro 1,5 m, camião e autocarro 3 m) e o objeto fica na própria faixa. Mais perto, a barra do tejadilho e o LiDAR traseiro tapam-no: as câmaras laterais **não veem bem a própria faixa logo atrás** (é o papel do LiDAR traseiro, 5.4.10).
+5. **Quem já está ao lado, na faixa ao lado:** aparece cortado pela borda **de fora** (a frente já saiu do campo de visão). A base da caixa é a das rodas do lado virado para o carro: o meio da base projetado no chão dá esse lado do veículo, e o centro fica meia largura para lá. No vídeo real, isto põe os carros que nos ultrapassam a 3 a 5 m para o lado (na faixa ao lado); com o canto da caixa na borda ficavam ~1 m mais para fora.
 
 | Nível | Quando |
 |---|---|

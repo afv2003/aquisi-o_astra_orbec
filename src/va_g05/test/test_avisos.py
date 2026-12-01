@@ -128,6 +128,26 @@ def test_faixa_veiculo_a_aproximar():
     assert "aproxima-se" in aviso_faixa.texto(esq)
 
 
+@pytest.mark.parametrize("x_frente", [1.0, 0.0, -1.0])
+def test_faixa_veiculo_ja_ao_lado(x_frente):
+    """Veículo na faixa da esquerda já ao lado do carro: a caixa sai pela borda de fora da imagem e,
+    mesmo assim, a faixa fica OCUPADA (ângulo morto) e o aviso de colisão põe-no nessa faixa."""
+    r = _correr(3, lambda t: dict(veiculos=[(x_frente, 3.5)]))[-1]
+    esq = r["faixa"]["esquerda"]
+    assert esq["estado"] == "OCUPADA" and esq["angulo_morto"]
+    assert [o["zona"] for o in r["colisao"]["objetos"]] == ["esquerda"]
+
+
+def test_faixa_ocupada_mantida_depois_de_passar():
+    """O veículo ultrapassa-nos e sai do campo de visão (as câmaras não veem o lado da frente do carro):
+    a faixa continua OCUPADA durante manter_ocupada_s e depois fica LIVRE."""
+    h = _correr(30, lambda t: dict(veiculos=[(-1.0, 3.5)] if t < 1.0 else []))
+    manter = MONTAGEM["aviso_faixa"]["manter_ocupada_s"]
+    assert h[12]["faixa"]["esquerda"]["estado"] == "OCUPADA"                  # 0,3 s depois
+    assert "visto há" in aviso_faixa.texto(h[12]["faixa"]["esquerda"])
+    assert h[int(10 * (1.0 + manter)) + 2]["faixa"]["esquerda"]["estado"] == "LIVRE"
+
+
 # ------------------------------------------------------------------ saída de faixa
 def test_saida_a_derivar():
     h = _correr(30, lambda t: dict(desvio=0.3 * t))

@@ -86,6 +86,7 @@ aviso_faixa:
   min_celulas_veiculo: 4  # células de um veículo na zona para contar como OCUPADA (0,2 m x 0,2 m cada)
   x_tras_aproximacao: -30.0   # m; um veículo da faixa ao lado que se aproxima conta até aqui atrás
   ttc_mudanca_s: 4.0      # s; um veículo da faixa ao lado que chega junto do carro antes disto: OCUPADA
+  manter_ocupada_s: 1.5   # s; OCUPADA mantém-se após o último veículo visto (passa pela frente, não vista)
   # linhas (modos auto e linhas)
   x_referencia_linhas: -3.0     # m; onde se compara a posição das linhas (perto do carro)
   min_comprimento_linha: 3.0    # m; linhas projetadas mais curtas não contam
