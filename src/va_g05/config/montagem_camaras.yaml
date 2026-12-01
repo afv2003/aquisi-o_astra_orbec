@@ -12,6 +12,22 @@
 #   rotacao_eixo_graus       rotação em torno do eixo ótico (0 = horizonte nivelado)
 # sentido: "tras" ou "frente" (para câmaras viradas para a frente, rotacao_para_fora roda a partir
 # de "olhar para a frente").
+#
+# Rotação e inclinação medidas no vídeo real (sessão de 27/11/2026): ponto de fuga das linhas da
+# estrada (direção do carro), mediana de ~300 imagens por câmara (README, 5.4.8). A posição (x, y, z)
+# ainda é a estimada: medir no carro.
+#
+# mascara_carro: o contorno (píxeis da imagem corrigida, 640x480) do que a câmara vê do PRÓPRIO carro
+# (barra do tejadilho, suportes, carroçaria). Essa parte da imagem não mostra o chão: as células da
+# grelha que lá caem ficam desconhecidas, e as caixas do YOLO que estão sobretudo lá dentro (o próprio
+# carro detetado como "car" / "truck") são ignoradas na grelha e nos avisos. Com outra resolução, o
+# contorno é escalado. Como foi medido e como o refazer: README, 5.4.8.
+#
+# corte_linhas: fração da imagem que o CLRNet corta em cima nesta câmara (treinado no CULane com 46%, o
+# céu acima do horizonte). As duas câmaras estão inclinadas de forma ligeiramente diferente (horizonte a
+# 12% da imagem na 5 e a 19% na 8) e veem a estrada de forma diferente; o corte foi afinado para cada uma
+# por iterações no vídeo real (README, 5.4.8). Também "horizonte" (pela montagem) ou "modelo" (o do
+# linhas.json). No offline, --corte-linhas sobrepõe-se às duas.
 
 grupo: g05                # namespace dos tópicos (/g05/grelha_local)
 frame_carro: base_link
@@ -23,18 +39,22 @@ camaras:
     x: 1.55               # ~10 cm atrás dos retrovisores (medir: distância ao eixo traseiro)
     y: 0.60               # metade da distância entre as duas câmaras (positivo à esquerda)
     z: 1.75               # altura ao chão (tejadilho + suporte)
-    rotacao_para_fora_graus: 12
-    inclinacao_baixo_graus: 15
+    rotacao_para_fora_graus: 20.5     # medido no vídeo (era 12, estimado)
+    inclinacao_baixo_graus: 16.25     # medido no vídeo (era 15, estimado)
     rotacao_eixo_graus: 0
+    corte_linhas: 0.16                # afinado (README, 5.4.8)
+    mascara_carro: [[50, 40], [135, 40], [140, 150], [200, 240], [255, 330], [280, 410], [245, 480], [0, 480], [0, 140], [50, 140]]
   "8":                    # câmara direita
     lado: direita
     sentido: tras
     x: 1.55
     y: -0.60
     z: 1.75
-    rotacao_para_fora_graus: 12
-    inclinacao_baixo_graus: 15
+    rotacao_para_fora_graus: 20.25    # medido no vídeo (era 12, estimado)
+    inclinacao_baixo_graus: 15.25     # medido no vídeo (era 15, estimado)
     rotacao_eixo_graus: 0
+    corte_linhas: 0.46                # afinado (README, 5.4.8); o mesmo do CULane
+    mascara_carro: [[640, 60], [525, 60], [525, 100], [548, 105], [548, 180], [515, 230], [470, 330], [415, 370], [420, 480], [640, 480]]
 
 # Contorno do próprio carro no base_link (fica livre na grelha: é onde o carro está).
 carro:
@@ -75,6 +95,7 @@ aviso_faixa:
   min_celulas_veiculo: 4  # células de um veículo na zona para contar como OCUPADA (0,2 m x 0,2 m cada)
   x_tras_aproximacao: -30.0   # m; um veículo da faixa ao lado que se aproxima conta até aqui atrás
   ttc_mudanca_s: 4.0      # s; um veículo da faixa ao lado que chega junto do carro antes disto: OCUPADA
+  manter_ocupada_s: 1.5   # s; OCUPADA mantém-se após o último veículo visto (passa pela frente, não vista)
   # linhas (modos auto e linhas)
   x_referencia_linhas: -3.0     # m; onde se compara a posição das linhas (perto do carro)
   min_comprimento_linha: 3.0    # m; linhas projetadas mais curtas não contam
@@ -92,6 +113,18 @@ aviso_saida_faixa:
   min_amostras: 3
   min_ritmo_m_s: 0.05     # aproximações mais lentas do que isto não contam
   distancia_max_m: 2.5    # uma "linha interior" mais longe do que isto não é a da própria faixa
+  # berma: sem linha do CLRNet desse lado, a borda da área circulável do YOLOP na grelha (só para este
+  # aviso, não é desenhada), com a mesma distância máxima (distancia_max_m). README, 5.4.4.
+  usar_berma: true
+  berma_x_min: -10.0      # m; x (atrás do eixo traseiro) onde se procura a borda
+  berma_x_max: -2.0
+  berma_passo: 0.4        # m entre os x
+  berma_min_livre_m: 0.8  # m de chão circulável antes de uma berma nova (senão não conta)
+  berma_min_pontos: 0.5   # fração mínima dos x com borda (depois de tirar os que se afastam da reta)
+  berma_residuo_m: 0.3    # m; pontos mais longe do que isto da reta ficam de fora
+  berma_max_inclinacao: 0.1   # a borda tem de estar quase paralela ao carro
+  berma_janela_m: 0.4     # m; uma berma já seguida só aceita pontos a menos disto da anterior
+  validade_berma_s: 1.5   # a berma conta durante isto depois de vista (como as linhas)
 
 # Aviso de colisão (aviso_colisao.py): pelo tempo até contacto (crescimento das caixas na imagem).
 aviso_colisao:

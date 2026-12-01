@@ -44,3 +44,6 @@ processar_video_teste.py
 comparacao_linhas/modelos/ufld.onnx
 comparacao_linhas/modelos/ufld.parcial
 data_comparacao/
+
+# Imagens e notas para o relatório (geradas localmente; não vão para o git)
+relatorio/

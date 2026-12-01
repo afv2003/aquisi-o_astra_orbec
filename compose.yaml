@@ -86,9 +86,11 @@ services:
       SESSAO: ${SESSAO:-}
       REGISTAR_TUDO: ${REGISTAR_TUDO:-0}
       SEM_PROCESSAMENTO: ${SEM_PROCESSAMENTO:-0}
+      USAR_GPU: ${USAR_GPU:-auto}
+      CUDA_MEMORIA_REDUZIDA: ${CUDA_MEMORIA_REDUZIDA:-0}
       REPRODUCAO: ${REPRODUCAO:-}
       RELOGIO_NTP: ${RELOGIO_NTP:-}
-      SERVIDOR_NTP: ${SERVIDOR_NTP:-pool.ntp.org}
+      SERVIDOR_NTP: ${SERVIDOR_NTP:-}       # vazio: pt.pool.ntp.org e pool.ntp.org (relogio.py)
       PASTA_REGISTO: /data
       OUTROS_SENSORES: ${OUTROS_SENSORES:-}   # vazio: /fix /odom /tf /estrada/centro (README, 3.15)
     profiles: [sensor, reproduzir]   # com as câmaras ou com um bag (no simulador da aula 11 não há imagens)

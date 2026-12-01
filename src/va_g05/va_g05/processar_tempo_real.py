@@ -316,12 +316,17 @@ def main():
         from . import objetos
         from . import linhas
         from . import estrada
+        if os.environ.get("USAR_GPU") != "0" and os.environ.get("CUDA_MEMORIA_REDUZIDA") == "1":
+            print("ONNX Runtime: modo de memória reduzida pedido para CUDA.", flush=True)
+        print("A carregar objetos (YOLOv8n)...", flush=True)
         detetor_objetos = objetos.DetetorObjetos(confianca=0.25, classes=objetos.CLASSES_ESTRADA)
+        print(f"Objetos (YOLOv8n): {detetor_objetos.dispositivo}", flush=True)
+        print("A carregar linhas (CLRNet)...", flush=True)
         detetor_linhas = linhas.DetetorLinhas()
+        print(f"Linhas  (CLRNet):  {detetor_linhas.dispositivo}", flush=True)
+        print("A carregar estrada (YOLOP)...", flush=True)
         detetor_estrada = estrada.DetetorEstrada()
-        print(f"Objetos (YOLOv8n): {detetor_objetos.dispositivo}")
-        print(f"Linhas  (CLRNet):  {detetor_linhas.dispositivo}")
-        print(f"Estrada (YOLOP):   {detetor_estrada.dispositivo}")
+        print(f"Estrada (YOLOP):   {detetor_estrada.dispositivo}", flush=True)
     else:
         print("Sem processamento (--sem-processamento): só as câmaras e a gravação dos trechos.")
     dispositivos = {k: d.dispositivo for k, d in (("objetos", detetor_objetos), ("linhas", detetor_linhas),
@@ -348,6 +353,7 @@ def main():
 
     # --- Decisão local: posição das câmaras no carro (TF), grelha de ocupação local e avisos ---
     montagem = geometria.carregar_montagem()
+    cortes_linhas = {}          # (câmara, largura, altura, corrigida) -> corte do topo do CLRNet
     grelha = topico_grelha = decisao_local = None
     if montagem is None:
         print(f"Aviso: falta {geometria.CONFIG}; sem TF das câmaras nem grelha local.")
@@ -372,7 +378,7 @@ def main():
 
     # --- Relógio do PC (o resultado fica no bag e no resumo) ---
     if fio_relogio is not None:
-        fio_relogio.join(timeout=5)
+        fio_relogio.join(timeout=8)
         print(relogio.texto_completo(est_relogio) if est_relogio else "Relógio do PC: não foi possível verificar.")
 
     # --- Gravação por trechos (o bag começa agora: os tempos do bag são os da sessão) ---
@@ -592,7 +598,13 @@ def main():
 
                 # Processamento (todos em ONNX), sobre a imagem corrigida e ainda sem desenhos
                 t = time.perf_counter()
-                linhas_frame = detetor_linhas.detetar(frame)
+                chave = (cam, frame.shape[1], frame.shape[0], corrigida)
+                if chave not in cortes_linhas:          # corte do topo da câmara (montagem)
+                    calib = corretor[cam].calibracao if cam in corretor else calibracao_sem_correcao.get(cam)
+                    k = geometria.matriz_intrinseca(calib, frame.shape[1], frame.shape[0], corrigida) \
+                        if calib is not None else None
+                    cortes_linhas[chave] = geometria.corte_linhas(montagem, cam, k, frame.shape[0])
+                linhas_frame = detetor_linhas.detetar(frame, cortes_linhas[chave], cam)
                 media("linhas", (time.perf_counter() - t) * 1000)
                 t = time.perf_counter()
                 mascara_estrada = detetor_estrada.detetar(frame)
@@ -811,7 +823,8 @@ def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, se
                         "classes": [det_obj.nomes[i] for i in det_obj.classes_ids]
                         if det_obj.classes_ids is not None else "todas"},
             "linhas": {"nome": nome_modelo["linhas"], "dispositivo": det_lin.dispositivo,
-                       "confianca_minima": det_lin.cfg["conf_threshold"], "corte_topo": det_lin.cfg["corte_topo"]},
+                       "confianca_minima": det_lin.cfg["conf_threshold"],
+                       "corte_topo": det_lin.cortes or det_lin.cfg["corte_topo"]},
             "estrada": {"nome": nome_modelo["estrada"], "dispositivo": det_est.dispositivo,
                         "confianca_minima": det_est.confianca},
         },

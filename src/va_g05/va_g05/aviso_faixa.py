@@ -36,6 +36,9 @@ estrada, s de Frenet em vez de x) e dá-se um de quatro estados:
   SEM_INFORMACAO   a câmara vê pouco da zona ou do ângulo morto (desligada, sem imagem recente, fora do
                    campo de visão) ou, no modo "linhas", não há linhas desse lado;
   LIVRE            vista o suficiente, circulável, sem veículos e sem nenhum a aproximar-se depressa.
+Um lado OCUPADO continua OCUPADO durante manter_ocupada_s depois de o último veículo deixar de ser visto
+na zona: as câmaras olham para trás e não veem o lado da frente do carro, por onde passa um veículo que
+nos ultrapassa (e a deteção falha algumas imagens).
 """
 import numpy as np
 
@@ -46,7 +49,7 @@ SINAL = {"esquerda": 1.0, "direita": -1.0}
 POR_OMISSAO = {"modo_faixa": "auto", "largura_faixa": 3.5, "x_tras": -20.0, "x_frente": 2.0,
                "x_angulo_morto": -6.0, "min_vista": 0.5, "min_vista_angulo_morto": 0.2,
                "max_nao_circulavel": 0.6, "min_celulas_veiculo": 4,
-               "x_tras_aproximacao": -30.0, "ttc_mudanca_s": 4.0,
+               "x_tras_aproximacao": -30.0, "ttc_mudanca_s": 4.0, "manter_ocupada_s": 1.5,
                # linhas (modo linhas / auto)
                "x_referencia_linhas": -3.0, "min_comprimento_linha": 3.0, "max_inclinacao_linha": 0.25,
                "validade_linhas_s": 1.5, "suavizacao_linhas": 0.5,
@@ -228,11 +231,12 @@ def poligono(faixa, p):
 
 
 # --------------------------------------------------------------------------- aviso
-def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None):
+def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=None, memoria=None):
     """
     Estado de cada lado. grelha: GrelhaLocal; grelha_atual: grelha combinada (int8); veiculos: células
     com veículos/peões (GrelhaLocal.veiculos); faixas: EstimadorFaixas.atualizar (None = centro);
-    objetos: objetos seguidos com a posição no chão ("x", "y") e o tempo até contacto ("ttc_s").
+    objetos: objetos seguidos com a posição no chão ("x", "y") e o tempo até contacto ("ttc_s");
+    memoria: dicionário guardado entre chamadas (o último OCUPADA de cada lado, para manter_ocupada_s).
     Devolve {lado: {estado, ...}}.
     """
     faixas = faixas or faixas_centro(p)
@@ -275,6 +279,14 @@ def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None):
             info.update(estado="SEM_FAIXA")
         else:
             info.update(estado="LIVRE")
+        if memoria is not None and t_ns is not None:
+            if info["estado"] == "OCUPADA":
+                memoria[lado] = (int(t_ns), {k: v for k, v in info.items()
+                                             if k in ("distancia_m", "angulo_morto", "aproximacao_rapida",
+                                                      "a_aproximar")})
+            elif lado in memoria and 0 <= (t_ns - memoria[lado][0]) / 1e9 <= float(p["manter_ocupada_s"]):
+                info.update(memoria[lado][1], estado="OCUPADA",
+                            visto_ha_s=round((t_ns - memoria[lado][0]) / 1e9, 1))
         res[lado] = info
     return res
 
@@ -291,6 +303,8 @@ def texto(info, ascii=False):
             partes.append(f"a {abs(info['distancia_m']):.0f} m {atras}")
         if info.get("aproximacao_rapida") and info.get("a_aproximar"):
             partes.append(f"aproxima-se: {info['a_aproximar']['ttc_s']:.1f} s")
+        if info.get("visto_ha_s") is not None:
+            partes.append(f"{'visto ha' if ascii else 'visto há'} {info['visto_ha_s']:.1f} s")
         return "OCUPADA" + (f" ({', '.join(partes)})" if partes else "")
     if e == "SEM_INFORMACAO" and info.get("motivo"):
         return ("SEM INFORMACAO" if ascii else "SEM INFORMAÇÃO") + f" ({info['motivo']})"
