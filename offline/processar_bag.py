@@ -203,8 +203,8 @@ montagem_linhas, cortes_linhas = geometria.carregar_montagem(), {}
 
 
 def corte_das_linhas(cam, largura, altura, corrigida):
-    """Corte do topo para o CLRNet nesta câmara: o --corte-linhas, se foi dado; senão o corte_linhas da
-    câmara no montagem_camaras.yaml (geometria.corte_linhas: o do modelo ou o horizonte da câmara)."""
+    """Corte do topo para o CLRNet nesta câmara: o --corte-linhas, se foi dado; senão o linhas.corte_topo
+    do montagem_camaras.yaml (geometria.corte_linhas)."""
     if args.corte_linhas is not None:
         return None
     chave = (cam, largura, altura, bool(corrigida))
@@ -223,7 +223,7 @@ else:
     try:
         detetor_linhas = linhas.DetetorLinhas(corte_topo=args.corte_linhas, confianca=args.conf_linhas)
         corte_txt = f"{detetor_linhas.cfg['corte_topo']:.0%}" + (
-            "" if args.corte_linhas is not None else " ou o corte_linhas de cada câmara (montagem_camaras.yaml)")
+            "" if args.corte_linhas is not None else " do modelo; nas câmaras do carro, o do montagem_camaras.yaml")
         print(f"Deteção de linhas: ATIVADA ({detetor_linhas.cfg.get('descricao', 'CLRNet')}, "
               f"{detetor_linhas.dispositivo}, corte do topo {corte_txt}, "
               f"confiança mínima {detetor_linhas.cfg['conf_threshold']:g})")
@@ -309,9 +309,8 @@ metadados = {
         "linhas": {"nome": nome_modelo["linhas"], "carregado": carregado["linhas"],
                    "confianca_minima": detetor_linhas.cfg["conf_threshold"] if detetor_linhas else None,
                    "corte_topo": detetor_linhas.cfg["corte_topo"] if detetor_linhas else None,
-                   "corte_topo_por_camara": None if args.corte_linhas is not None else
-                   {c: (montagem_linhas or {}).get("camaras", {}).get(c, {}).get("corte_linhas", "modelo")
-                    for c in camaras}},
+                   "corte_topo_montagem": None if args.corte_linhas is not None else
+                   ((montagem_linhas or {}).get("linhas") or {}).get("corte_topo")},
         "estrada": {"nome": nome_modelo["estrada"], "carregado": carregado["estrada"],
                     "confianca_minima": args.conf_estrada},
     },

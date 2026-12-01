@@ -47,20 +47,19 @@ def carregar_montagem(caminho=None):
 
 def corte_linhas(montagem, cam, k, altura):
     """
-    Corte do topo da imagem para o CLRNet nesta câmara (fração), ou None para o do modelo (linhas.json),
-    pelo corte_linhas da câmara no montagem_camaras.yaml: "modelo" (por omissão), "horizonte" ou um
-    número. O CLRNet foi treinado no CULane com a imagem cortada no horizonte (270 de 590 px). Nas
-    câmaras laterais o horizonte está muito mais acima (12% da imagem na 5 e 19% na 8); com "horizonte",
-    corta-se na linha do horizonte desta câmara, calculada pela montagem (rotação e inclinação) e pela
-    calibração (k).
+    Corte do topo da imagem para o CLRNet (fração), ou None para o do modelo (linhas.json): o
+    linhas.corte_topo do montagem_camaras.yaml, o mesmo nas duas câmaras: um número, "modelo" ou
+    "horizonte" (a linha do horizonte de cada câmara, pela montagem e pela calibração k). O CLRNet foi
+    treinado no CULane com a imagem cortada no horizonte (270 de 590 px); nas câmaras laterais o
+    horizonte está muito mais acima (12% da imagem na 5 e 19% na 8).
     """
-    cfg = (montagem or {}).get("camaras", {}).get(str(cam)) or {}
-    valor = cfg.get("corte_linhas", "modelo")
+    valor = ((montagem or {}).get("linhas") or {}).get("corte_topo", "modelo")
     if valor is None or valor == "modelo":
         return None
     if valor != "horizonte":
         return float(valor)
-    if k is None:
+    cfg = (montagem or {}).get("camaras", {}).get(str(cam))
+    if cfg is None or k is None:
         return None
     v = GeometriaCamara(cfg, k).horizonte_v()
     return float(np.clip(v / altura, 0.0, 0.6)) if np.isfinite(v) else None
