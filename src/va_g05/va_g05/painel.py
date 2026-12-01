@@ -56,9 +56,17 @@ def desenhar_deteccoes(frame, caixas, linhas, mascara):
 
 
 def camara(frame, caixas, linhas, mascara, info):
-    """Imagem de uma câmara com as deteções e o painel (info: ver visual.compor)."""
+    """Imagem de uma câmara com as deteções e o painel (info: ver visual.compor). As deteções são
+    desenhadas na imagem original e a imagem é espelhada (como um retrovisor, visual.ESPELHAR) antes dos
+    textos, que ficam legíveis."""
     desenhar_deteccoes(frame, caixas, linhas, mascara)
-    return visual.compor(frame, caixas, info)
+    return compor_espelhada(frame, caixas, info)
+
+
+def compor_espelhada(frame, caixas, info):
+    """visual.compor da imagem já com as deteções desenhadas, espelhada (visual.ESPELHAR)."""
+    w = frame.shape[1]
+    return visual.compor(visual.espelhar(frame), [visual.espelhar_caixa(c, w) for c in caixas], info)
 
 
 def vista_de_cima(grelha, grelha_atual, altura, linhas_chao=None, geos=None, avisos=None, p_aviso=None,
@@ -152,13 +160,13 @@ def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, 
 
 
 def desenhar_alertas(img, objetos, cam, stamp_ns):
-    """Na imagem de uma câmara (já com o painel), destaca os objetos com aviso de colisão (caixa grossa
-    na cor do nível e o tempo até contacto)."""
+    """Na imagem de uma câmara (já com o painel, espelhada como no ecrã: visual.ESPELHAR), destaca os
+    objetos com aviso de colisão (caixa grossa na cor do nível e o tempo até contacto)."""
     import cv2
     for o in objetos or []:
         if str(o.get("camara")) != str(cam) or o.get("stamp_ns") != stamp_ns or o.get("nivel", "LIVRE") == "LIVRE":
             continue
-        x1, y1, x2, y2 = (int(round(v)) for v in o["caixa"])
+        x1, y1, x2, y2 = (int(round(v)) for v in visual.espelhar_caixa(o["caixa"], img.shape[1]))
         cor = aviso_colisao.COR.get(o["nivel"], (0, 0, 255))
         cv2.rectangle(img, (x1, y1), (x2, y2), cor, 3)
         txt = f"TTC {o['ttc_s']:.1f} s" if o.get("ttc_s") is not None else "perto"

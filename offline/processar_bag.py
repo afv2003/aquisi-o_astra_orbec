@@ -580,7 +580,7 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
         # Desenho (painel.py, o mesmo do visualizador do online e da reprodução dos registos):
         # estrada por baixo, linhas por cima, objetos por cima de tudo
         painel.desenhar_deteccoes(frame, caixas, linhas_frame, mascara_estrada)
-        limpa_cam[cam] = frame.copy()
+        limpa_cam[cam] = visual.espelhar(frame).copy()      # no ecrã, espelhada (como um retrovisor)
 
         # Painel no canto superior esquerdo (tempo, câmara, um marcador por modelo, desempenho)
         texto_cam = f"Câmara {cam}"
@@ -600,7 +600,7 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
                 # indicador de registo: um só, na câmara da direita
                 "registo": texto_registo if (cam == camaras[-1] or ecra_cam[camaras[-1]] is None
                                              or camaras[-1] not in ativas_online) else None}
-        ecra_cam[cam] = visual.compor(frame, caixas, info)
+        ecra_cam[cam] = painel.compor_espelhada(frame, caixas, info)
         if decisao_local is not None:
             # grelha local e avisos (decisao.py, os mesmos do online), a partir das deteções desta imagem
             k = (geometria.matriz_intrinseca(calibracao[cam], width, height, bool(corrigida))
