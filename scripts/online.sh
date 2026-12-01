@@ -179,23 +179,53 @@ else
     [ "$SEM_PROCESSAMENTO" = "1" ] || servicos+=(planeador)
 
     # --- Relógio do PC: os instantes das imagens vêm dele (o enunciado pede a hora certa, por NTP) ---
+    # O timedatectl só diz se o serviço NTP sincronizou alguma vez; quem decide é a medição do desvio face
+    # a vários servidores NTP, com a sua incerteza (relogio.py, só com o python3 do Ubuntu). Se o relógio
+    # estiver errado, propõe acertá-lo (README, 3.12).
+    RELOGIO_NTP=""
     if command -v timedatectl >/dev/null 2>&1; then
         RELOGIO_NTP=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
-        NTP_LIGADO=$(timedatectl show -p NTP --value 2>/dev/null || true)
-        if [ "$RELOGIO_NTP" = "yes" ]; then
-            echo "Relógio do PC: sincronizado por NTP ($(date '+%Y-%m-%d %H:%M:%S %Z'))"
-        else
-            echo "ATENÇÃO: o relógio do PC NÃO está sincronizado por NTP (timedatectl: NTP=${NTP_LIGADO:-?})."
-            echo "  Os instantes das imagens vêm deste relógio: os bags não ficam comparáveis com os de outros PCs."
-            echo "  Com internet: sudo timedatectl set-ntp true ; espere um pouco e confirme com: timedatectl"
-            if [ -t 0 ] && [ "${IGNORAR_RELOGIO:-0}" != "1" ]; then
-                resposta=""
-                read -r -p "  Continuar mesmo assim? [s/N] " resposta || true
-                case "$resposta" in s|S|sim|Sim) ;; *) echo "Cancelado."; exit 1 ;; esac
-            fi
+    fi
+    export RELOGIO_NTP
+    RELOGIO_PY="$RAIZ/src/va_g05/va_g05/relogio.py"
+    perguntar_relogio=0
+    [ -t 0 ] && [ "${IGNORAR_RELOGIO:-0}" != "1" ] && perguntar_relogio=1
+    if command -v python3 >/dev/null 2>&1; then
+        codigo=0; python3 "$RELOGIO_PY" || codigo=$?
+        if [ "$codigo" = 1 ] && [ "$perguntar_relogio" = 1 ]; then
+            resposta=""
+            read -r -p "  Acertar o relógio agora (pede a palavra-passe de administrador)? [S/n] " resposta || true
+            case "$resposta" in
+                n|N|nao|não) ;;
+                *)
+                    # 1.º o serviço NTP do sistema (fica ligado e a acertar daqui em diante)
+                    sudo timedatectl set-ntp true 2>/dev/null || true
+                    if command -v chronyc >/dev/null 2>&1 && systemctl is-active --quiet chrony chronyd 2>/dev/null; then
+                        sudo chronyc -a makestep >/dev/null 2>&1 || true
+                    else
+                        sudo systemctl restart systemd-timesyncd 2>/dev/null || true
+                    fi
+                    echo "  A esperar pelo serviço NTP do sistema..."
+                    sleep 5
+                    codigo=0; python3 "$RELOGIO_PY" || codigo=$?
+                    # 2.º se ainda estiver errado: acertar pelo desvio medido
+                    if [ "$codigo" = 1 ]; then
+                        codigo=0; sudo env RELOGIO_NTP="$RELOGIO_NTP" python3 "$RELOGIO_PY" --acertar || codigo=$?
+                    fi
+                    RELOGIO_NTP=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
+                    ;;
+            esac
         fi
+        if [ "$codigo" = 1 ] && [ "$perguntar_relogio" = 1 ]; then
+            resposta=""
+            read -r -p "  Continuar mesmo assim (os instantes ficam errados)? [s/N] " resposta || true
+            case "$resposta" in s|S|sim|Sim) ;; *) echo "Cancelado."; exit 1 ;; esac
+        fi
+    elif [ "$RELOGIO_NTP" != "yes" ]; then
+        echo "ATENÇÃO: o relógio do PC NÃO está sincronizado por NTP (timedatectl); sem python3 para medir o desvio."
+        echo "  Com internet: sudo timedatectl set-ntp true ; espere um pouco e confirme com: timedatectl"
     else
-        echo "Aviso: sem timedatectl; o relógio é verificado só dentro do Docker (por NTP, se houver rede)."
+        echo "Relógio do PC: o timedatectl diz sincronizado (sem python3 para medir o desvio; o Docker mede-o)."
     fi
     export RELOGIO_NTP
     PERCURSO=$(printf '%s' "$PERCURSO" | tr -c 'A-Za-z0-9_-' '_')

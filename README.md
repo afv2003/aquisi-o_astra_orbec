@@ -205,7 +205,7 @@ data/                         bags e gravações (não vão para o git)
 | `src/va_g05/va_g05/visualizador.py` | nó `visualizador`: a janela, a partir dos tópicos (3.7) | online |
 | `src/va_g05/va_g05/reprodutor.py` | nó `reprodutor`: um bag nos tópicos das câmaras, trecho a trecho (3.11) | online |
 | `src/va_g05/va_g05/gravacao_online.py` | gravação do bag do online, só nos trechos, com as imagens em JPEG (3.9) | online |
-| `src/va_g05/va_g05/relogio.py` | verificação da hora do PC (NTP) no arranque (3.12) | online |
+| `src/va_g05/va_g05/relogio.py` | medição (com incerteza) e acerto da hora do PC face ao NTP (3.12) | online |
 | `src/va_g05/va_g05/resumo_online.py` | janela do resumo no fim do online (3.8; fora do Docker: `offline/resumo_online.py`) | online |
 | `src/va_g05/va_g05/objetos.py`, `linhas.py`, `estrada.py`, `gpu.py` | os três modelos e a escolha da GPU ou do CPU (secção 5, 4.5) | ambos |
 | `src/va_g05/va_g05/geometria.py`, `grelha_local.py`, `decisao.py` | imagem ↔ chão e TF das câmaras, grelha local, e a decisão local (a mesma no online e no offline) (5.4) | ambos |
@@ -249,7 +249,7 @@ No PC Linux do veículo:
    cd aquisi-o_astra_orbec
    ```
    Para atualizar: `git pull` e `docker compose build`. Os modelos vêm com o repositório.
-5. **Imagem:** `docker compose build` (3.6). **GPU NVIDIA** (opcional): 3.3. **Hora certa:** `timedatectl` deve dizer `System clock synchronized: yes` (3.12).
+5. **Imagem:** `docker compose build` (3.6). **GPU NVIDIA** (opcional): 3.3. **Hora certa:** `python3 src/va_g05/va_g05/relogio.py` deve dizer `sincronizado` (3.12).
 
 **Disco externo:** conte com **0,3 a 0,6 GB por minuto de trecho** (duas câmaras, JPEG). Para gravar noutro disco, indique a pasta no `.env` (`DADOS=/media/<utilizador>/<disco>/g05`, montada em `/data`); não use um *symlink* dentro de `data/` (o Docker não o segue). Use um disco **USB 3**, de preferência **ext4** (exFAT se também for lido no Windows), numa porta do lado oposto às câmaras. Um bag a reproduzir (3.11) pode estar em qualquer pasta.
 
@@ -260,8 +260,9 @@ docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src
 ```
 Não precisam de câmaras nem de bags:
 * `src/va_planeamento/test`: os testes do planeador comum;
-* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado;
-* `src/va_g05/test/test_modelos.py`: os três modelos ONNX estão na imagem e correm com o `onnxruntime` dela.
+* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado, veículo já ao lado (cortado na borda da imagem) e a faixa mantida OCUPADA depois de ele passar, e o corte do topo do CLRNet;
+* `src/va_g05/test/test_modelos.py`: os três modelos ONNX estão na imagem e correm com o `onnxruntime` dela;
+* `src/va_g05/test/test_relogio.py`: a medição da hora (3.12) com servidores NTP falsos, locais: relógio 1,2 s atrasado (com o `timedatectl` a dizer sincronizado), certo, incerteza que não deixa decidir, um servidor errado entre certos, servidores que não concordam, respostas inválidas e o acerto.
 
 No `venv`: `pip install pytest` e `python -m pytest -q src/va_g05/test`.
 
@@ -466,7 +467,7 @@ bash scripts/online.sh -h                       # ajuda
 As opções juntam-se (ex. `bash scripts/online.sh 5 8 -i --registar-tudo`). O terminal mostra:
 * as câmaras e os dispositivos (`Câmara 5  ->  /dev/video2 ...`); se um `/dev/video` não existir, o script para;
 * o hardware (`GPU NVIDIA (CUDA 13); imagem com onnxruntime-gpu[cuda,cudnn]`, `CPU`, ou GPU sem o Container Toolkit → CPU, 3.3), com um aviso se a imagem for de CPU num PC com GPU;
-* a hora do PC (3.12): `sincronizado por NTP`, ou um aviso e `Continuar mesmo assim? [s/N]`;
+* a hora do PC (3.12): `Relógio do PC: sincronizado (desvio de +4 ± 18 ms ...)`, ou `NÃO sincronizado` com a proposta de o acertar;
 * a gravação (`só nos trechos` ou `desde o início (--registar-tudo)`) e a pasta da sessão;
 * da `percecao`, os modelos, a correção, a grelha, o relógio e o TF:
   ```text
@@ -629,14 +630,25 @@ O segundo deve imprimir `GPU (CUDA)` nos três (sem o `-f compose.gpu.yaml`, `CP
 
 ### 3.12 Hora certa do PC (NTP)
 O enunciado pede o portátil com a hora certa (NTP) para os bags serem comparáveis: o `header.stamp` de cada imagem vem do relógio do PC, e um relógio errado desalinha estes bags dos de outros grupos (parte 2: fusão de sensores).
-* **Uma vez, no PC do veículo** (o `systemd-timesyncd` já vem no Ubuntu):
+* **Uma vez, no PC do veículo** (o `systemd-timesyncd` já vem no Ubuntu): `sudo timedatectl set-ntp true`.
+* **O `timedatectl` não chega:** `System clock synchronized: yes` só diz que o serviço sincronizou alguma vez. Na sessão de 27/11/2026 dizia `yes` com o relógio **1,2 s atrasado**.
+* **Medição (`relogio.py`, só com o `python3`, no Ubuntu e no Docker):** pergunta a hora a vários servidores NTP (`pt.pool.ntp.org` e `pool.ntp.org`, todos os endereços; ou `SERVIDOR_NTP`, separados por vírgulas), 4 vezes a cada um, e fica a resposta de menor atraso. Cada resposta dá o **desvio** e a **incerteza** (metade do atraso da rede mais a do próprio servidor, a "distância de sincronização" do NTP). Os servidores juntam-se como no NTP (algoritmo de Marzullo): conta o intervalo comum à maioria, e um servidor errado fica de fora.
+
+  | Resultado | Quando |
+  |---|---|
+  | **sincronizado** | \|desvio\| + incerteza ≤ 100 ms: certo mesmo no pior caso |
+  | **NÃO sincronizado** | \|desvio\| − incerteza > 100 ms: errado mesmo no melhor caso (ex. `o relógio do PC está 1.21 s atrasado (± 56 ms, 4 de 4 servidores NTP)`) |
+  | **não verificado** | a incerteza não deixa decidir (rede lenta), os servidores não concordam, ou sem rede |
+
+  100 ms é o limite porque as câmaras dão uma imagem a cada ~33 ms.
+* **A cada arranque ao vivo:** o `scripts/online.sh` mede no Ubuntu. Se o relógio estiver errado, pergunta `Acertar o relógio agora? [S/n]` (pede a palavra-passe de administrador): liga e reinicia o serviço NTP do sistema e mede de novo; se ainda estiver errado, acerta-o pelo desvio medido (`relogio.py --acertar`). Se continuar errado, pergunta `Continuar mesmo assim? [s/N]` (`IGNORAR_RELOGIO=1` para não perguntar). Dentro do Docker, o `relogio.py` mede outra vez, e é esse resultado que fica gravado.
+* **À mão** (com internet, ex. a partilha do telemóvel):
   ```bash
-  sudo timedatectl set-ntp true
-  timedatectl                      # deve dizer: System clock synchronized: yes  e  NTP service: active
+  python3 src/va_g05/va_g05/relogio.py -v                  # mede e mostra cada servidor
+  sudo python3 src/va_g05/va_g05/relogio.py --acertar      # acerta pelo desvio medido
   ```
-* **Antes de sair**, com internet (ex. a partilha do telemóvel), confirme com `timedatectl`. Sem internet, o relógio afasta-se devagar (bem menos de um segundo em algumas horas).
-* **A cada arranque ao vivo:** o `scripts/online.sh` vê no `timedatectl` se está sincronizado e, se não, pergunta `Continuar mesmo assim? [s/N]` (`IGNORAR_RELOGIO=1` para não perguntar); dentro do Docker, o `relogio.py` mede o desvio face a `pool.ntp.org` (ou `SERVIDOR_NTP`), se houver rede, e avisa acima de 100 ms (`ATENÇÃO - relógio do PC NÃO sincronizado ...`).
-* **Fica guardado** no bag (`sessao_inicio` em `/processamento/trechos`), no `resumo_online.json` e no resumo, e o offline copia-o para o `ensaio.json` (linha **Relógio do PC**): sabe-se sempre se os instantes de um bag são de confiança.
+  Sem internet, o relógio afasta-se devagar (bem menos de um segundo em algumas horas): meça antes de sair.
+* **Fica guardado** no bag (`sessao_inicio` em `/processamento/trechos`: o desvio, a incerteza e cada servidor), no `resumo_online.json` e no resumo, e o offline copia-o para o `ensaio.json` (linha **Relógio do PC**): sabe-se sempre se os instantes de um bag são de confiança.
 
 ### 3.13 RViz e outras formas de ver os dados
 * **RViz:** `--rviz` (ao vivo ou com `--bag`) abre o RViz com o `src/va_g05/config/g05.rviz`: as imagens (`/camara<N>/image_raw`, para confirmar a taxa e o `frame_id`, passo 3 do enunciado), o **TF** das câmaras, a **grelha local** e o **caminho do A\***, vistos de cima no `base_link`. Fechá-lo não termina a sessão. Para ver os desenhos, troque o tópico de uma imagem para `/camara<N>/processamento/imagem_anotada`.
@@ -1485,7 +1497,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | | `-h` / `--help` | ajuda |
 | | `USAR_GPU=0` (antes do comando) | força CPU num PC com GPU |
 | | `DEVS_VIDEO="/dev/videoA /dev/videoB"` (antes do comando) | outros dispositivos (por omissão `/dev/video2 /dev/video4`) |
-| | `IGNORAR_RELOGIO=1` (antes do comando) | não pergunta se continua com o relógio dessincronizado (3.12) |
+| | `IGNORAR_RELOGIO=1` (antes do comando) | não propõe acertar o relógio nem pergunta se continua com ele errado (3.12) |
 | | `SERVIDOR_NTP=<servidor>` (antes do comando) | servidor para medir o desvio do relógio (`pool.ntp.org`) |
 | `bash scripts/trecho.sh` (3.7) | — | noutro terminal: começa/termina um trecho (sem janela) |
 | `bash scripts/alternar_camara.sh` (3.7) | — | noutro terminal: desliga/liga a câmara da direita (sem janela) |

@@ -347,7 +347,7 @@ def main():
 
     # --- Relógio do PC (o resultado fica no bag e no resumo) ---
     if fio_relogio is not None:
-        fio_relogio.join(timeout=5)
+        fio_relogio.join(timeout=8)
         print(relogio.texto_completo(est_relogio) if est_relogio else "Relógio do PC: não foi possível verificar.")
 
     # --- Gravação por trechos (o bag começa agora: os tempos do bag são os da sessão) ---

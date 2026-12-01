@@ -88,7 +88,7 @@ services:
       CUDA_MEMORIA_REDUZIDA: ${CUDA_MEMORIA_REDUZIDA:-0}
       REPRODUCAO: ${REPRODUCAO:-}
       RELOGIO_NTP: ${RELOGIO_NTP:-}
-      SERVIDOR_NTP: ${SERVIDOR_NTP:-pool.ntp.org}
+      SERVIDOR_NTP: ${SERVIDOR_NTP:-}       # vazio: pt.pool.ntp.org e pool.ntp.org (relogio.py)
       PASTA_REGISTO: /data
     stop_grace_period: 30s
     command: percecao
