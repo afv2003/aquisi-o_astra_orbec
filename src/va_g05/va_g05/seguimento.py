@@ -20,7 +20,8 @@ com a câmara. Usa-se o que a imagem dá diretamente: o TAMANHO do objeto na ima
   dois). TTC só existe (positivo) se o objeto cresce; um objeto que se afasta ou mantém a distância tem
   TTC None.
   Com o carro em andamento, um objeto parado atrás afasta-se (encolhe): não dá aviso, como deve ser.
-* Uma caixa cortada pela borda da imagem não serve para o TTC (o tamanho não é o real).
+* Uma caixa cortada pela borda de cima ou de baixo da imagem não serve para o TTC (a altura não é a real);
+  cortada só pela esquerda ou pela direita serve (a altura é a real).
 
 Limites: precisa de várias imagens do mesmo objeto (com o CPU, a ~1 imagem por segundo por câmara,
 o TTC demora alguns segundos a aparecer; com GPU, uma fração de segundo); o tremor das caixas do YOLO
@@ -99,13 +100,13 @@ class Seguidor:
             usados_o.add(i)
             usados_c.add(j)
             c = novas[j]
-            cortada = c[0] <= m or c[1] <= m or c[2] >= largura_img - 1 - m or c[3] >= altura_img - 1 - m
+            cortada = c[1] <= m or c[3] >= altura_img - 1 - m      # em cima / em baixo (o TTC usa a altura)
             self.objetos[i].juntar(tuple(map(float, c[:4])), c[4], float(c[5]), t_s, cortada)
             vistos.append(self.objetos[i])
         for j, c in enumerate(novas):
             if j in usados_c:
                 continue
-            cortada = c[0] <= m or c[1] <= m or c[2] >= largura_img - 1 - m or c[3] >= altura_img - 1 - m
+            cortada = c[1] <= m or c[3] >= altura_img - 1 - m      # em cima / em baixo (o TTC usa a altura)
             o = Objeto(self._proximo, tuple(map(float, c[:4])), c[4], float(c[5]), t_s, cortada)
             self._proximo += 1
             self.objetos.append(o)

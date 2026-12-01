@@ -25,6 +25,8 @@ from va_g05 import aviso_colisao, aviso_faixa, aviso_saida_faixa, caminhos, deci
 
 LARGURA, ALTURA = 640, 480
 MONTAGEM = geometria.carregar_montagem()
+# as cenas sintéticas não desenham o próprio carro: sem a mascara_carro (é do vídeo real)
+MONTAGEM["camaras"] = {c: {k: v for k, v in m.items() if k != "mascara_carro"} for c, m in MONTAGEM["camaras"].items()}
 K = geometria.matriz_intrinseca(leitura_bag.carregar_calibracao_yaml(caminhos.calibracao(5)), LARGURA, ALTURA, True)
 VV, UU = np.mgrid[0:ALTURA, 0:LARGURA]
 

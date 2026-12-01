@@ -1237,16 +1237,17 @@ As câmaras do G5 fazem de **retrovisores** (de um carro autónomo, que não pod
 * **`header.stamp` da grelha = instante da imagem** que lhe deu origem (como pede o contrato): o planeador sabe a idade da informação.
 
 #### 5.4.2 Posição das câmaras: `src/va_g05/config/montagem_camaras.yaml`
-Lido pelo online (TF e grelha) e pelo offline (vista de cima). Os valores são os do G5 e **devem ser medidos no carro e corrigidos**:
+Lido pelo online (TF e grelha) e pelo offline (vista de cima). A rotação e a inclinação foram **medidas no vídeo real** (5.4.8); a posição (`x`, `y`, `z`) ainda é a estimada e **deve ser medida no carro**:
 
 | Campo (por câmara: `"5"` esquerda, `"8"` direita) | Valor | Significado |
 |---|---|---|
 | `lado` | `esquerda` / `direita` | de que lado do carro está |
 | `sentido` | `tras` | para onde olha antes de rodar (`tras` como um retrovisor, ou `frente`) |
 | `x`, `y`, `z` | 1.55, ±0.60, 1.75 m | posição no `base_link`: à frente do eixo traseiro (~10 cm atrás dos retrovisores), para o lado (+ esquerda) e altura ao chão (tejadilho + suporte) |
-| `rotacao_para_fora_graus` | 12 | quanto roda para fora do carro, a partir de "olhar para trás" (yaw) |
-| `inclinacao_baixo_graus` | 15 | quanto aponta para baixo (pitch) |
+| `rotacao_para_fora_graus` | 20,5 (5) / 20,25 (8) | quanto roda para fora do carro, a partir de "olhar para trás" (yaw); era 12 (estimado) |
+| `inclinacao_baixo_graus` | 16,25 (5) / 15,25 (8) | quanto aponta para baixo (pitch); era 15 (estimado) |
 | `rotacao_eixo_graus` | 0 | rotação em torno do eixo ótico (roll; 0 = horizonte nivelado) |
+| `mascara_carro` | contorno em píxeis (imagem corrigida, 640×480) | a parte da imagem que mostra o **próprio carro** (barra do tejadilho, suportes, carroçaria): as células da grelha que lá caem ficam desconhecidas, e as caixas do YOLO com mais de metade lá dentro (o próprio carro detetado como `car` / `truck`) não contam na grelha nem nos avisos |
 
 Outros campos: `grupo` (`g05`), `frame_carro` (`base_link`), `carro` (frente 3,0 m, trás -0,6 m, largura 1,5 m, para o contorno) e `grelha` (0,2 m; **x de -30 a 10 m**, porque as câmaras olham para trás; y de -10 a 10 m; `distancia_maxima`, `distancia_minima`, `comprimento_veiculo`, `validade_s`).
 
@@ -1310,8 +1311,9 @@ Com a faixa desse lado **OCUPADA** (5.4.3), a saída é **perigo**: `PERTO (0.1 
 #### 5.4.5 Aviso de colisão (`aviso_colisao.py`, `seguimento.py`)
 Sem medir distâncias nem velocidades, o risco vem do **tempo até contacto** (TTC) de cada objeto:
 1. **Seguimento** (`seguimento.py`): cada caixa do YOLO (veículos, peões, bicicletas) associa-se à da imagem anterior da mesma câmara que mais se lhe sobrepõe (IoU).
-2. **TTC:** um objeto que se aproxima fica maior na imagem; com s = altura da caixa, **TTC = s / (ds/dt) = 1 / (d ln s / dt)**, sem saber a distância nem a velocidade (o princípio dos avisos de colisão só com câmara). Calcula-se com uma reta de mínimos quadrados de ln(s) no último 1,5 s (para não reagir ao tremor de uma caixa), corrigida para o instante atual. Usa-se a altura, porque de lado a largura inclui o comprimento do veículo; uma caixa cortada pela borda não conta.
+2. **TTC:** um objeto que se aproxima fica maior na imagem; com s = altura da caixa, **TTC = s / (ds/dt) = 1 / (d ln s / dt)**, sem saber a distância nem a velocidade (o princípio dos avisos de colisão só com câmara). Calcula-se com uma reta de mínimos quadrados de ln(s) no último 1,5 s (para não reagir ao tremor de uma caixa), corrigida para o instante atual. Usa-se a altura, porque de lado a largura inclui o comprimento do veículo; uma caixa cortada pela borda de cima ou de baixo não conta (cortada só de lado, a altura é a real).
 3. **Zona** (pela posição aproximada e pelas faixas de 5.4.3): **atrás** (a própria faixa), **esquerda** / **direita** (as faixas ao lado, com o ângulo morto) ou **fora** (outras faixas, passeios, objetos sem posição). Um carro duas faixas ao lado, ou que vira, não dá aviso.
+4. **Quem vem atrás, na mesma faixa:** com as câmaras rodadas ~20° para fora, a própria faixa atrás do carro fica na borda da imagem do lado do carro, junto à barra do tejadilho; um veículo que se aproxima por trás aparece lá cortado (a menos de ~12 m). Aí a posição não vem da base da caixa (não se vê toda): a distância sai da **altura da caixa** (altura típica da classe: carro 1,5 m, camião e autocarro 3 m) e o objeto fica na própria faixa. Mais perto, a barra do tejadilho e o LiDAR traseiro tapam-no: as câmaras laterais **não veem bem a própria faixa logo atrás** (é o papel do LiDAR traseiro, 5.4.10).
 
 | Nível | Quando |
 |---|---|
@@ -1338,7 +1340,12 @@ Um objeto que se afasta ou mantém a distância não tem TTC (com o carro a anda
 * **Vista de cima:** frente do carro para cima; cinzento = desconhecido, claro = livre, vermelho escuro = ocupado; o carro a verde, as câmaras a laranja, as linhas da faixa a amarelo, as zonas da faixa ao lado na cor do aviso (verde LIVRE, vermelho OCUPADA, laranja SEM FAIXA, cinzento SEM INFORMAÇÃO), os objetos seguidos como pontos (com o TTC) e a distância em x (m) à esquerda.
 
 #### 5.4.8 Afinar a montagem com a vista de cima
-Numa estrada reta, as **linhas da faixa projetadas** (amarelo) devem sair **paralelas ao carro** e a cerca de **3,5 m** umas das outras:
+**Como foi medida a montagem atual (vídeo de 27/11/2026).**
+* **Rotação e inclinação:** o ponto de fuga das linhas retas da estrada (bordas, linhas pintadas, rails) é a direção do carro na imagem. A mediana em ~300 imagens por câmara deu (84, 57) px na câmara 5 e (546, 93) px na 8, o que corresponde a 20,5° para fora e 16,25° para baixo (5), e 20,25° e 15,25° (8). Com os 12° antes estimados, uma linha da faixa a 19 m atrás ficava ~2,5 m fora do sítio (dentro da nossa faixa); com os valores medidos, sai paralela ao carro.
+* **`mascara_carro`:** a mediana das imagens de cada câmara mostra só o que não muda, ou seja, o próprio carro; o contorno foi desenhado à volta dessa parte. Sem ela, ~1/3 das caixas do YOLO eram o próprio carro (barra do tejadilho, o LiDAR traseiro, o suporte da câmara de outro grupo), e o YOLOP marcava a carroçaria como "não circulável" junto ao carro: daí muitos `OCUPADA` e `SEM_FAIXA` falsos.
+* Se as câmaras forem montadas de outra forma, refaça as duas medições (ou afine com a vista de cima, abaixo).
+
+**Afinar com a vista de cima.** Numa estrada reta, as **linhas da faixa projetadas** (amarelo) devem sair **paralelas ao carro** e a cerca de **3,5 m** umas das outras:
 * linhas que **abrem ou fecham** com a distância: a inclinação (`inclinacao_baixo_graus`) ou a altura (`z`) estão erradas;
 * linhas **paralelas entre si, mas tortas** em relação ao carro: a rotação para fora (`rotacao_para_fora_graus`) está errada;
 * linhas com a **distância entre elas errada**: a altura (`z`) está errada (a escala é proporcional à altura).

@@ -45,16 +45,19 @@ class DecisaoLocal:
         {grelha, faixas, faixa, saida, colisao, linhas_chao, geos}."""
         cam = str(cam)
         g = self.grelha
+        # o próprio carro (barra do tejadilho, carroçaria) detetado como "car" / "truck": não conta
+        caixas = g.caixas_fora_do_carro(cam, caixas, largura_img, altura_img)
         g.atualizar(cam, k, largura_img, altura_img, t_ns, mascara_estrada, caixas)
         atual = g.combinada(t_ns)
-        geo = g.geometria(cam, k)[0]
+        geo = g.geometria(cam, k, largura_img, altura_img)[0]
         self.geos[cam] = geo
         self.alturas[cam] = altura_img
         self.linhas[cam] = (g.linhas_no_chao(cam, k, linhas_img), t_ns)
         seg = self.seguidores.setdefault(cam, seguimento.Seguidor(self.p_seguimento))
         objs = seg.atualizar(caixas, t_ns, largura_img, altura_img)
         for o in objs:
-            pos = g.posicao_objeto(geo, o["caixa"], o["classe"], largura_img)   # aproximada (chão plano)
+            pos = g.posicao_objeto(geo, o["caixa"], o["classe"], largura_img,
+                                   self.montagem["camaras"].get(cam, {}).get("lado"), altura_img)   # aproximada
             o["x"], o["y"] = (round(float(pos[0]), 2), round(float(pos[1]), 2)) if pos else (None, None)
             o["camara"], o["stamp_ns"] = cam, int(t_ns)
         self.objetos[cam] = (objs, t_ns)
