@@ -22,6 +22,12 @@
 # grelha que lá caem ficam desconhecidas, e as caixas do YOLO que estão sobretudo lá dentro (o próprio
 # carro detetado como "car" / "truck") são ignoradas na grelha e nos avisos. Com outra resolução, o
 # contorno é escalado. Como foi medido e como o refazer: README, 5.4.8.
+#
+# corte_linhas: fração da imagem que o CLRNet corta em cima nesta câmara (treinado no CULane com 46%, o
+# céu acima do horizonte). As duas câmaras estão inclinadas de forma ligeiramente diferente (horizonte a
+# 12% da imagem na 5 e a 19% na 8) e veem a estrada de forma diferente; o corte foi afinado para cada uma
+# por iterações no vídeo real (README, 5.4.8). Também "horizonte" (pela montagem) ou "modelo" (o do
+# linhas.json). No offline, --corte-linhas sobrepõe-se às duas.
 
 grupo: g05                # namespace dos tópicos (/g05/grelha_local)
 frame_carro: base_link
@@ -36,6 +42,7 @@ camaras:
     rotacao_para_fora_graus: 20.5     # medido no vídeo (era 12, estimado)
     inclinacao_baixo_graus: 16.25     # medido no vídeo (era 15, estimado)
     rotacao_eixo_graus: 0
+    corte_linhas: 0.16                # afinado (README, 5.4.8)
     mascara_carro: [[50, 40], [135, 40], [140, 150], [200, 240], [255, 330], [280, 410], [245, 480], [0, 480], [0, 140], [50, 140]]
   "8":                    # câmara direita
     lado: direita
@@ -46,6 +53,7 @@ camaras:
     rotacao_para_fora_graus: 20.25    # medido no vídeo (era 12, estimado)
     inclinacao_baixo_graus: 15.25     # medido no vídeo (era 15, estimado)
     rotacao_eixo_graus: 0
+    corte_linhas: 0.46                # afinado (README, 5.4.8); o mesmo do CULane
     mascara_carro: [[640, 60], [525, 60], [525, 100], [548, 105], [548, 180], [515, 230], [470, 330], [415, 370], [420, 480], [640, 480]]
 
 # Contorno do próprio carro no base_link (fica livre na grelha: é onde o carro está).
@@ -66,15 +74,6 @@ grelha:
   distancia_minima: 2.5   # mais perto do que isto a câmara vê sobretudo o próprio carro: fica desconhecido
   comprimento_veiculo: 4.5   # profundidade marcada atrás da base de cada veículo detetado (m)
   validade_s: 1.0         # a camada de uma câmara sem imagem nova há mais do que isto passa a desconhecida
-
-# Deteção de linhas (CLRNet): fração da imagem cortada em cima, a mesma nas duas câmaras. O modelo foi
-# treinado (CULane, câmara virada para a frente) com 46% cortados, o céu acima do horizonte. Nestas
-# câmaras o horizonte está muito mais acima (12% da imagem na 5 e 19% na 8): com 46%, a câmara 5 quase
-# nunca detetava linhas. 0.16 (entre os dois horizontes) foi o melhor compromisso no vídeo real
-# (README, 5.4.8). Também: "horizonte" (o de cada câmara, pela montagem) ou "modelo" (o do linhas.json).
-# No offline, --corte-linhas sobrepõe-se.
-linhas:
-  corte_topo: 0.16
 
 # Os três avisos (decisao.py: os mesmos no online e no offline). Distâncias aproximadas (chão plano),
 # tempos em segundos. README, secção 5.4.

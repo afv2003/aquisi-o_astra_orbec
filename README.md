@@ -1055,7 +1055,7 @@ Correm sobre a imagem corrigida e **antes** de qualquer desenho, para os desenho
 | Ligar/desligar cada modelo | opções `--sem-objetos`, `--sem-linhas`, `--sem-estrada`, `-v` e teclas **O**, **L**, **E**, **V** | correm sempre os três |
 | Confiança mínima | `--conf-objetos` (0.25), `--conf-linhas` (0.4), `--conf-estrada` (classe mais provável) | os mesmos valores por omissão |
 | Classes do YOLO | `--classes-objetos` (por omissão, `CLASSES_ESTRADA` do `objetos.py`) | `CLASSES_ESTRADA` do `objetos.py` |
-| Corte do topo nas linhas | `--corte-linhas` (por omissão, o `linhas.corte_topo` do `montagem_camaras.yaml`: 0.16 nas duas câmaras, 5.4.8) | o `linhas.corte_topo` do `montagem_camaras.yaml` |
+| Corte do topo nas linhas | `--corte-linhas` (por omissão, o `corte_linhas` de cada câmara no `montagem_camaras.yaml`: 0.16 na 5, 0.46 na 8, 5.4.8) | o `corte_linhas` de cada câmara |
 | CPU ou GPU | `onnxruntime` ou `onnxruntime-gpu` no `venv` (4.5) | escolhido pelo `scripts/online.sh` (3.3, 3.6) |
 
 Os exemplos usam o `processar_bag.py`, onde se mudam os parâmetros; para mudar um valor por omissão nos dois modos, altere-o no módulo (`CLASSES_ESTRADA` no `objetos.py`, `src/va_g05/modelos/linhas.json` nas linhas).
@@ -1071,8 +1071,8 @@ python offline/processar_bag.py <bag>.mcap --camara 5 --corte-linhas 0.5    # ig
 python offline/processar_bag.py <bag>.mcap --camara 5 --conf-linhas 0.2     # mostrar linhas com menos confiança
 python offline/processar_bag.py <bag>.mcap --camara 5 --sem-linhas          # sem as linhas (tecla L no vídeo)
 ```
-* O terminal diz `Deteção de linhas: ATIVADA (CLRNet ResNet34, ..., CPU, corte do topo 46% do modelo; nas câmaras do carro, o do montagem_camaras.yaml, confiança mínima 0.4)` (ou `GPU (CUDA)`) e, para cada câmara, `Câmara 5: linhas com o corte do topo em 16%`; as linhas aparecem a amarelo. Funciona em Windows, Linux e macOS, sem o UnLanedet nem PyTorch.
-* **`--corte-linhas`**: o modelo só vê a parte de baixo da imagem (no CULane corta-se 46% em cima, no horizonte); dado, substitui o `linhas.corte_topo` do `montagem_camaras.yaml` (5.4.8). Se as linhas saírem mal posicionadas, experimente 0.1 a 0.6.
+* O terminal diz `Deteção de linhas: ATIVADA (CLRNet ResNet34, ..., CPU, corte do topo 46% do modelo; nas câmaras do carro, o corte_linhas de cada uma, confiança mínima 0.4)` (ou `GPU (CUDA)`) e, para cada câmara, `Câmara 5: linhas com o corte do topo em 16%`; as linhas aparecem a amarelo. Funciona em Windows, Linux e macOS, sem o UnLanedet nem PyTorch.
+* **`--corte-linhas`**: o modelo só vê a parte de baixo da imagem (no CULane corta-se 46% em cima, no horizonte); dado, vale para todas as câmaras, em vez do `corte_linhas` de cada uma (5.4.8). Se as linhas saírem mal posicionadas, experimente 0.1 a 0.6.
 * **`--conf-linhas`** (0.4, o valor da avaliação do modelo): 0.2 a 0.3 mostra linhas de que o modelo duvida (útil fora das condições de 5.1.5), mas também mais linhas falsas; abaixo de 0.1 não é útil.
 * Sem o `linhas.onnx` ou o `onnxruntime`, o script avisa e continua sem linhas. Velocidade e GPU: 4.5.
 
@@ -1140,7 +1140,7 @@ deactivate
 #### 5.1.5 Condições de utilização e limitações
 Treinado no CULane (câmara no carro, virada para a frente, em estrada), só funciona bem em imagens parecidas:
 * **Câmara virada para a frente**, à altura de um carro e alinhada com a estrada.
-* **Horizonte a meio da imagem ou acima** (ignora 46% em cima, onde no CULane está o céu); noutra montagem, ajuste o corte (`linhas.corte_topo` do `montagem_camaras.yaml`, ou `--corte-linhas`). Nas câmaras laterais o horizonte está a 12% (5) e 19% (8) da imagem: ver 5.4.8.
+* **Horizonte a meio da imagem ou acima** (ignora 46% em cima, onde no CULane está o céu); noutra montagem, ajuste o corte (`corte_linhas` de cada câmara no `montagem_camaras.yaml`, ou `--corte-linhas`). Nas câmaras laterais o horizonte está a 12% (5) e 19% (8) da imagem: ver 5.4.8.
 * **Deteta** linhas pintadas **no sentido da estrada** (contínuas ou tracejadas), até 4 (as junto ao veículo); sem pintura, prevê a posição provável, com menos confiança. **Não deteta** linhas atravessadas (passadeiras, linhas de paragem), setas ou outras marcas; lancis e bermas só às vezes, com confiança baixa.
 * **Exemplo:** com a câmara num passeio, baixa e na diagonal para uma passadeira, `LINHAS: 0` (máximo 0.27, no lancil). O programa funciona; a imagem é que não corresponde ao treino.
 * Uma calibração errada também prejudica. Fora destas condições (outra posição, pistas, pouca luz), é preciso afinar o modelo com imagens próprias e exportá-lo de novo (5.1.4).
@@ -1358,16 +1358,16 @@ Um objeto que se afasta ou mantém a distância não tem TTC (com o carro a anda
 **Como foi medida a montagem atual (vídeo de 27/11/2026).**
 * **Rotação e inclinação:** o ponto de fuga das linhas retas da estrada (bordas, linhas pintadas, rails) é a direção do carro na imagem. A mediana em ~300 imagens por câmara deu (84, 57) px na câmara 5 e (546, 93) px na 8, o que corresponde a 20,5° para fora e 16,25° para baixo (5), e 20,25° e 15,25° (8). Com os 12° antes estimados, uma linha da faixa a 19 m atrás ficava ~2,5 m fora do sítio (dentro da nossa faixa); com os valores medidos, sai paralela ao carro.
 * **`mascara_carro`:** a mediana das imagens de cada câmara mostra só o que não muda, ou seja, o próprio carro; o contorno foi desenhado à volta dessa parte. Sem ela, ~1/3 das caixas do YOLO eram o próprio carro (barra do tejadilho, o LiDAR traseiro, o suporte da câmara de outro grupo), e o YOLOP marcava a carroçaria como "não circulável" junto ao carro: daí muitos `OCUPADA` e `SEM_FAIXA` falsos.
-* **Corte do topo no CLRNet (`linhas.corte_topo`):** o CLRNet não vê a imagem inteira: deita fora uma faixa de cima e só procura linhas no resto. Foi treinado (CULane, câmara virada para a frente) a deitar fora 46%, o céu acima do horizonte, e aprendeu linhas que começam no topo do recorte e descem até ao fundo. Nestas câmaras, inclinadas 16° para baixo, o horizonte está a 12% (5) e 19% (8) da imagem: com 46%, perde-se a parte de cima da estrada e as linhas ficam só como pedaços curtos e muito inclinados em baixo. O corte é **o mesmo nas duas câmaras**; percentagem de imagens com a linha da própria faixa (do lado da câmara, a 0,5 a 3 m do carro), em ~250 imagens por câmara de todos os trechos:
+* **Corte do topo no CLRNet (`corte_linhas` de cada câmara):** o CLRNet não vê a imagem inteira: deita fora uma faixa de cima e só procura linhas no resto. Foi treinado (CULane, câmara virada para a frente) a deitar fora 46%, o céu acima do horizonte, e aprendeu linhas que começam no topo do recorte e descem até ao fundo. Nestas câmaras, inclinadas ~16° para baixo, o horizonte está muito mais acima, e as duas não estão montadas exatamente da mesma forma: inclinação de 16,25° na 5 e 15,25° na 8, com o horizonte a 12% e a 19% da imagem. Também veem a estrada de forma diferente: a 5 (esquerda) vê a linha da faixa a atravessar a imagem; a 8 (direita), sobretudo a linha da berma junto ao carro. Por isso o corte foi **afinado para cada câmara, por iterações**: partiu-se do do CULane (46%), passou-se ao horizonte de cada uma e varreu-se de 12% a 46%, até aos valores finais, **16% na câmara 5 e 46% na câmara 8**. Percentagem de imagens com a linha da própria faixa (do lado da câmara, a 0,5 a 3 m do carro), em ~250 imagens por câmara de todos os trechos:
 
-  | Corte | 0.12 | **0.16** | 0.20 | 0.25 | 0.30 | 0.35 | 0.40 | 0.46 (CULane) |
+  | Corte | 0.12 | 0.16 | 0.20 | 0.25 | 0.30 | 0.35 | 0.40 | 0.46 (CULane) |
   |---|---|---|---|---|---|---|---|---|
   | Câmara 5 (esquerda) | 10% | **13%** | 11% | 6% | 3% | 2% | — | 1% |
-  | Câmara 8 (direita) | 6% | **6%** | — | 7% | 11% | 13% | 25% | 28% |
+  | Câmara 8 (direita) | 6% | 6% | — | 7% | 11% | 13% | 25% | **28%** |
   | Câmara 5, autoestrada (trecho 3) | 42% | **50%** | 42% | 12% | 2% | 0% | — | 0% |
-  | Câmara 8, autoestrada (trecho 3) | 0% | **0%** | — | 0% | 2% | 0% | 0% | 0% |
+  | Câmara 8, autoestrada (trecho 3) | 0% | 0% | — | 0% | 2% | 0% | 0% | **0%** |
 
-  As duas câmaras pedem cortes opostos. 0.16 (entre os dois horizontes) é o compromisso: nenhum lado fica cego (com 0.46, o lado esquerdo não tem linhas em 99% das imagens) e é o melhor na autoestrada; o custo é a câmara 8 fora da autoestrada (de 33% para 7%). Na autoestrada, a câmara 8 não deteta linhas com nenhum corte. `horizonte` (o de cada câmara) e `modelo` (46%) continuam a poder ser escolhidos.
+  Na câmara 5, o corte de 16% (entre 12%, que já deteta pedaços falsos junto à barra do tejadilho, e 25%, que perde a maior parte das linhas) é o melhor, também na autoestrada; com o do CULane, quase nunca deteta linhas. Na câmara 8, o do CULane (46%) é o melhor: fora da autoestrada, 33% das imagens contra 7% com 16%. Na autoestrada, a câmara 8 não deteta linhas com nenhum corte. `horizonte` (o de cada câmara, pela montagem) e `modelo` (o do `linhas.json`) também podem ser escolhidos.
 * **Cada câmara só dá as linhas do seu lado:** a câmara 5 também "via" linhas à direita do carro, a ~1 m dele: eram falsas (junto à barra do tejadilho) e punham a linha da faixa da direita no sítio errado (`decisao.py`).
 * **O que fica:** o CLRNet foi treinado com uma câmara virada para a frente; nestas, deteta sobretudo a linha ou o lancil mais perto da câmara, e falha muitas imagens (a faixa ao lado usa o `centro` quando não há linhas, 5.4.3). Para mais, é preciso afinar o modelo com imagens destas câmaras (5.1.4).
 * Se as câmaras forem montadas de outra forma, refaça as medições (ou afine com a vista de cima, abaixo).
@@ -1459,7 +1459,7 @@ Antes: o `venv` ativado (4.3); o `processar_bag.py` precisa do bag (4.2); os out
 | | `--conf-objetos X` | confiança mínima dos objetos, 0 a 1 (0.25) |
 | | `--classes-objetos "car,truck"` / `todas` | classes do YOLO (`CLASSES_ESTRADA` do `objetos.py`) |
 | | `--conf-linhas X` | confiança mínima das linhas, 0 a 1 (0.4) |
-| | `--corte-linhas X` | fração da imagem ignorada em cima nas linhas, em todas as câmaras (por omissão, o `linhas.corte_topo` do `montagem_camaras.yaml`, 0.16, 5.4.8) |
+| | `--corte-linhas X` | fração da imagem ignorada em cima nas linhas, em todas as câmaras (por omissão, o `corte_linhas` de cada câmara: 0.16 na 5, 0.46 na 8, 5.4.8) |
 | | `--conf-estrada X` | confiança mínima da estrada, 0.5 a 1 (classe mais provável) |
 | | `--sem-interface` | sem janela, o mais depressa possível; teclas no terminal |
 | | `--trechos "10-20,35.5-50,60-"` | regista só estes trechos (s desde o início da sessão; sem a opção: os do online) |
@@ -1573,6 +1573,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | `docs/img/` | figuras e GIF para o README, o relatório e a apresentação | `tools/figura_bag.py`, `offline/metricas_referencia.py --figuras` | sim (as que forem usadas) |
 | `docs/referencia/<nome>/` | amostra, marcações (`anotacoes/*.json`) e métricas (`metricas.md`, `metricas.json`) | `offline/anotar_referencia.py`, `offline/metricas_referencia.py` | sim |
 | `data/referencia/<nome>/` | imagens da referência: original, referência, processamento e comparação | os mesmos | não |
+| `relatorio/` | imagens e notas só para o relatório (ex. `relatorio/imagens/corte_linhas/`, o corte do CLRNet de 5.4.8) | à mão | não (`.gitignore`) |
 
 A pasta `data/` pode ser outra (o disco externo): `DADOS` no `.env` (1.6).
 

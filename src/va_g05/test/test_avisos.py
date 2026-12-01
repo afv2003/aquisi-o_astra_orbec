@@ -187,8 +187,10 @@ def test_colisao_sem_aviso(cena, final):
 
 # ------------------------------------------------------------------ corte do topo do CLRNet
 def test_corte_linhas():
-    """O mesmo corte nas duas câmaras (montagem_camaras.yaml); "horizonte": o de cada câmara; "modelo": None."""
-    assert geometria.corte_linhas(MONTAGEM, "5", K, ALTURA) == geometria.corte_linhas(MONTAGEM, "8", K, ALTURA) == 0.16
-    m = {**MONTAGEM, "linhas": {"corte_topo": "horizonte"}}
+    """Corte de cada câmara (montagem_camaras.yaml); "horizonte": o da câmara; "modelo": None."""
+    assert geometria.corte_linhas(MONTAGEM, "5", K, ALTURA) == 0.16
+    assert geometria.corte_linhas(MONTAGEM, "8", K, ALTURA) == 0.46
+    m = {"camaras": {"5": {**MONTAGEM["camaras"]["5"], "corte_linhas": "horizonte"},
+                     "8": {**MONTAGEM["camaras"]["8"], "corte_linhas": "modelo"}}}
     assert 0.08 < geometria.corte_linhas(m, "5", K, ALTURA) < 0.16
-    assert geometria.corte_linhas({**MONTAGEM, "linhas": {"corte_topo": "modelo"}}, "8", K, ALTURA) is None
+    assert geometria.corte_linhas(m, "8", K, ALTURA) is None
