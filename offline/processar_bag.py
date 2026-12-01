@@ -199,13 +199,33 @@ else:
 
 # Linhas da estrada (CLRNet, modelos/linhas.onnx com o onnxruntime)
 detetor_linhas = None
+montagem_linhas, cortes_linhas = geometria.carregar_montagem(), {}
+
+
+def corte_das_linhas(cam, largura, altura, corrigida):
+    """Corte do topo para o CLRNet nesta câmara: o --corte-linhas, se foi dado; senão o corte_linhas da
+    câmara no montagem_camaras.yaml (geometria.corte_linhas: o do modelo ou o horizonte da câmara)."""
+    if args.corte_linhas is not None:
+        return None
+    chave = (cam, largura, altura, bool(corrigida))
+    if chave not in cortes_linhas:
+        k = (geometria.matriz_intrinseca(calibracao[cam], largura, altura, bool(corrigida))
+             if calibracao.get(cam) is not None else None)
+        cortes_linhas[chave] = geometria.corte_linhas(montagem_linhas, cam, k, altura)
+        if cortes_linhas[chave] is not None:
+            print(f"Câmara {cam}: linhas com o corte do topo em {cortes_linhas[chave]:.0%} (montagem_camaras.yaml)")
+    return cortes_linhas[chave]
+
+
 if args.sem_linhas:
     print(f"Deteção de linhas: DESLIGADA ({'-v' if args.v else '--sem-linhas'})")
 else:
     try:
         detetor_linhas = linhas.DetetorLinhas(corte_topo=args.corte_linhas, confianca=args.conf_linhas)
+        corte_txt = f"{detetor_linhas.cfg['corte_topo']:.0%}" + (
+            "" if args.corte_linhas is not None else " ou o corte_linhas de cada câmara (montagem_camaras.yaml)")
         print(f"Deteção de linhas: ATIVADA ({detetor_linhas.cfg.get('descricao', 'CLRNet')}, "
-              f"{detetor_linhas.dispositivo}, corte do topo {detetor_linhas.cfg['corte_topo']:.0%}, "
+              f"{detetor_linhas.dispositivo}, corte do topo {corte_txt}, "
               f"confiança mínima {detetor_linhas.cfg['conf_threshold']:g})")
     except ImportError:
         print("Aviso: a biblioteca 'onnxruntime' não está instalada; a deteção de linhas fica DESLIGADA. "
@@ -288,7 +308,10 @@ metadados = {
                                if detetor_objetos is not None else None},
         "linhas": {"nome": nome_modelo["linhas"], "carregado": carregado["linhas"],
                    "confianca_minima": detetor_linhas.cfg["conf_threshold"] if detetor_linhas else None,
-                   "corte_topo": detetor_linhas.cfg["corte_topo"] if detetor_linhas else None},
+                   "corte_topo": detetor_linhas.cfg["corte_topo"] if detetor_linhas else None,
+                   "corte_topo_por_camara": None if args.corte_linhas is not None else
+                   {c: (montagem_linhas or {}).get("camaras", {}).get(c, {}).get("corte_linhas", "modelo")
+                    for c in camaras}},
         "estrada": {"nome": nome_modelo["estrada"], "carregado": carregado["estrada"],
                     "confianca_minima": args.conf_estrada},
     },
@@ -508,7 +531,7 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     linhas_frame = []
     if ativo["linhas"]:
         t0 = time.perf_counter()
-        linhas_frame = detetor_linhas.detetar(frame)
+        linhas_frame = detetor_linhas.detetar(frame, corte_das_linhas(cam, width, height, corrigida), cam)
         media("linhas", (time.perf_counter() - t0) * 1000)
 
     # --- DETEÇÃO DA ESTRADA (YOLOP) ---

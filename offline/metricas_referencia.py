@@ -107,13 +107,13 @@ class Processamento:
               f"estrada {self.estrada.dispositivo}")
 
     def correr(self, img, cam, cal, corrigida, stamp_ns):
+        h, w = img.shape[:2]
+        k = geometria.matriz_intrinseca(leitura_bag.calibracao_de_dict(cal), w, h, corrigida) if cal else None
         caixas = self.objetos.detetar(img)
-        lns = self.linhas.detetar(img)
+        lns = self.linhas.detetar(img, geometria.corte_linhas(self.montagem, cam, k, h), cam)
         m = self.estrada.detetar(img)
         faixa = None
         if self.montagem and cal and cam in self.montagem["camaras"]:
-            h, w = img.shape[:2]
-            k = geometria.matriz_intrinseca(leitura_bag.calibracao_de_dict(cal), w, h, corrigida)
             r = decisao.DecisaoLocal(self.montagem).atualizar(cam, k, w, h, stamp_ns, m, caixas, lns)
             lado = self.montagem["camaras"][cam].get("lado")
             faixa = (r["faixa"].get(lado) or {}).get("estado")

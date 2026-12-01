@@ -13,6 +13,8 @@ offline (processar_bag.py, que os mostra na vista de cima), para os dois darem o
 Os parâmetros estão no config/montagem_camaras.yaml (secções grelha, aviso_faixa, aviso_saida_faixa,
 aviso_colisao e seguimento).
 """
+import numpy as np
+
 from . import aviso_colisao
 from . import aviso_faixa
 from . import aviso_saida_faixa
@@ -53,7 +55,13 @@ class DecisaoLocal:
         geo = g.geometria(cam, k, largura_img, altura_img)[0]
         self.geos[cam] = geo
         self.alturas[cam] = altura_img
-        self.linhas[cam] = (g.linhas_no_chao(cam, k, linhas_img), t_ns)
+        # cada câmara só dá as linhas do seu lado: o que a câmara esquerda "vê" à direita do carro (e vice-
+        # versa) é longe, quase tapado pelo próprio carro, e no vídeo real eram sobretudo falsas (junto à
+        # barra do tejadilho), que punham uma linha da faixa a ~1 m do carro no outro lado
+        lado = self.montagem["camaras"].get(cam, {}).get("lado")
+        sinal = aviso_faixa.SINAL.get(lado)
+        self.linhas[cam] = ([pts for pts in g.linhas_no_chao(cam, k, linhas_img)
+                             if sinal is None or sinal * float(np.median(pts[:, 1])) > 0], t_ns)
         seg = self.seguidores.setdefault(cam, seguimento.Seguidor(self.p_seguimento))
         objs = seg.atualizar(caixas, t_ns, largura_img, altura_img)
         for o in objs:

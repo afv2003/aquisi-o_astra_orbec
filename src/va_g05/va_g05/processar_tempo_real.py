@@ -322,6 +322,7 @@ def main():
 
     # --- Decisão local: posição das câmaras no carro (TF), grelha de ocupação local e avisos ---
     montagem = geometria.carregar_montagem()
+    cortes_linhas = {}          # (câmara, largura, altura, corrigida) -> corte do topo do CLRNet
     grelha = topico_grelha = decisao_local = None
     if montagem is None:
         print(f"Aviso: falta {geometria.CONFIG}; sem TF das câmaras nem grelha local.")
@@ -559,7 +560,13 @@ def main():
 
                 # Processamento (todos em ONNX), sobre a imagem corrigida e ainda sem desenhos
                 t = time.perf_counter()
-                linhas_frame = detetor_linhas.detetar(frame)
+                chave = (cam, frame.shape[1], frame.shape[0], corrigida)
+                if chave not in cortes_linhas:          # corte do topo da câmara (montagem)
+                    calib = corretor[cam].calibracao if cam in corretor else calibracao_sem_correcao.get(cam)
+                    k = geometria.matriz_intrinseca(calib, frame.shape[1], frame.shape[0], corrigida) \
+                        if calib is not None else None
+                    cortes_linhas[chave] = geometria.corte_linhas(montagem, cam, k, frame.shape[0])
+                linhas_frame = detetor_linhas.detetar(frame, cortes_linhas[chave], cam)
                 media("linhas", (time.perf_counter() - t) * 1000)
                 t = time.perf_counter()
                 mascara_estrada = detetor_estrada.detetar(frame)
@@ -770,7 +777,8 @@ def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, se
                         "classes": [det_obj.nomes[i] for i in det_obj.classes_ids]
                         if det_obj.classes_ids is not None else "todas"},
             "linhas": {"nome": nome_modelo["linhas"], "dispositivo": det_lin.dispositivo,
-                       "confianca_minima": det_lin.cfg["conf_threshold"], "corte_topo": det_lin.cfg["corte_topo"]},
+                       "confianca_minima": det_lin.cfg["conf_threshold"],
+                       "corte_topo": det_lin.cortes or det_lin.cfg["corte_topo"]},
             "estrada": {"nome": nome_modelo["estrada"], "dispositivo": det_est.dispositivo,
                         "confianca_minima": det_est.confianca},
         },

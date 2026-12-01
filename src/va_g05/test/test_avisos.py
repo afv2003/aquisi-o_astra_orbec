@@ -183,3 +183,12 @@ def test_colisao_sem_aviso(cena, final):
     h = _correr(20, cena)
     assert max(aviso_colisao.NIVEL[x["colisao"]["estado"]] for x in h) <= aviso_colisao.NIVEL["ATENCAO"]
     assert h[-1]["colisao"]["estado"] == final
+
+
+# ------------------------------------------------------------------ corte do topo do CLRNet
+def test_corte_linhas():
+    """Câmara 5: corte no horizonte (pela montagem); câmara 8: o do modelo (None); um número fica."""
+    assert 0.08 < geometria.corte_linhas(MONTAGEM, "5", K, ALTURA) < 0.16
+    assert geometria.corte_linhas(MONTAGEM, "8", K, ALTURA) is None
+    m = {"camaras": {"8": {**MONTAGEM["camaras"]["8"], "corte_linhas": 0.3}}}
+    assert geometria.corte_linhas(m, "8", K, ALTURA) == 0.3

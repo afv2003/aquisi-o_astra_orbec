@@ -161,6 +161,7 @@ class DetetorLinhas:
             self.cfg["corte_topo"] = corte_topo
         if confianca is not None:
             self.cfg["conf_threshold"] = confianca
+        self.cortes = {}            # câmara -> corte do topo usado (quando é dado em detetar)
         # GPU se houver: CUDA (onnxruntime-gpu, NVIDIA) ou DirectML (onnxruntime-directml, Windows);
         # se não houver, ou se falhar, usa o CPU.
         self.ort = ort
@@ -179,9 +180,13 @@ class DetetorLinhas:
         self.entrada = self.sessao.get_inputs()[0].name
         self.dispositivo = gpu.dispositivo(self.sessao)
 
-    def detetar(self, img_bgr):
-        """Devolve uma lista de linhas; cada linha é um array (N, 2) de pontos (x, y) em píxeis."""
-        x, corte_px = preprocessar(img_bgr, self.cfg)
+    def detetar(self, img_bgr, corte_topo=None, camara=None):
+        """Devolve uma lista de linhas; cada linha é um array (N, 2) de pontos (x, y) em píxeis.
+        corte_topo: fração cortada em cima nesta imagem (None = a da configuração; nas câmaras do carro,
+        o horizonte de cada uma, geometria.corte_linhas); fica em self.cortes[camara] (para o resumo)."""
+        if camara is not None and corte_topo is not None:
+            self.cortes[str(camara)] = round(float(corte_topo), 3)
+        x, corte_px = preprocessar(img_bgr, self.cfg, corte_topo)
         try:
             saida = self.sessao.run(None, {self.entrada: x})[0]
         except Exception as e:

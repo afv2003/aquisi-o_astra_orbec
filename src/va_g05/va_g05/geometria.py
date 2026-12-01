@@ -45,6 +45,27 @@ def carregar_montagem(caminho=None):
     return cfg
 
 
+def corte_linhas(montagem, cam, k, altura):
+    """
+    Corte do topo da imagem para o CLRNet nesta câmara (fração), ou None para o do modelo (linhas.json),
+    pelo corte_linhas da câmara no montagem_camaras.yaml: "modelo" (por omissão), "horizonte" ou um
+    número. O CLRNet foi treinado no CULane com a imagem cortada no horizonte (270 de 590 px). Nas
+    câmaras laterais o horizonte está muito mais acima (12% da imagem na 5 e 19% na 8); com "horizonte",
+    corta-se na linha do horizonte desta câmara, calculada pela montagem (rotação e inclinação) e pela
+    calibração (k).
+    """
+    cfg = (montagem or {}).get("camaras", {}).get(str(cam)) or {}
+    valor = cfg.get("corte_linhas", "modelo")
+    if valor is None or valor == "modelo":
+        return None
+    if valor != "horizonte":
+        return float(valor)
+    if k is None:
+        return None
+    v = GeometriaCamara(cfg, k).horizonte_v()
+    return float(np.clip(v / altura, 0.0, 0.6)) if np.isfinite(v) else None
+
+
 def rpy_para_matriz(roll, pitch, yaw):
     """Rotação ROS (eixos fixos: roll em x, depois pitch em y, depois yaw em z), em radianos."""
     cr, sr, cp, sp, cy, sy = math.cos(roll), math.sin(roll), math.cos(pitch), math.sin(pitch), \
