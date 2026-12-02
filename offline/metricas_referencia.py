@@ -6,11 +6,15 @@ README, secção 4.11.
   python offline/metricas_referencia.py <nome>                      métricas + imagens de comparação
   python offline/metricas_referencia.py <nome> --figuras 3          e copia 3 comparações para docs/img
   python offline/metricas_referencia.py <nome> --sem-imagens        só as métricas
+  python offline/metricas_referencia.py <nome> --contexto-s 0       avisos só com a imagem marcada
 
 Em cada imagem marcada (e não ignorada) corre o MESMO processamento do offline (processar_bag.py):
 correção da distorção com a calibração da amostra, objetos (YOLO, classes e confiança por omissão),
-linhas (CLRNet) e área circulável (YOLOP); e, para a faixa ao lado, a mesma decisão local (decisao.py)
-com essa imagem. Depois compara com a referência:
+linhas (CLRNet) e área circulável (YOLOP); e, para os avisos, a mesma decisão local (decisao.py). Os
+avisos dependem do que veio antes (seguimento dos objetos, tempo até contacto, memória da faixa ocupada,
+tipo da linha, aproximação à linha): a decisão corre primeiro nas imagens das DUAS câmaras dos
+--contexto-s segundos antes (lidas do bag; 2 s por omissão) e depois na imagem marcada, como no vídeo.
+Depois compara com a referência:
 
   Objetos     uma deteção certa (VP) é uma caixa com IoU >= 0,5 com uma caixa marcada da MESMA classe
               (cada caixa marcada só serve uma vez, pela ordem do IoU); as outras deteções são falsos
@@ -21,9 +25,14 @@ com essa imagem. Depois compara com a referência:
               proporcional: ~12 px a 640 px) e a mesma linha se o IoU das duas faixas for >= 0,5;
               precisão, recall e F1.
   Estrada     área circulável: IoU, precisão e recall por píxel (soma de todas as imagens) e IoU médio.
-  Faixa ao    o estado do aviso de mudança de faixa do lado da câmara (LIVRE / OCUPADA / SEM_FAIXA),
-  lado        com só essa imagem (sem o seguimento entre imagens), contra o marcado: matriz de confusão
-              e acerto.
+  Avisos      cada aviso do lado da câmara contra o marcado no anotar_referencia.py (as imagens com esse
+              aviso por marcar não contam): matriz de confusão, acerto, e precisão / recall do alerta:
+                mudança de faixa  LIVRE / OCUPADA / SEM_FAIXA; alerta = OCUPADA
+                tipo de linha     TRACEJADA (pode mudar) / CONTINUA / NAO_VISIVEL (o processamento: não se
+                                  sabe); "alerta" = TRACEJADA: um "pode mudar" errado é o erro perigoso
+                saída de faixa    OK / A_APROXIMAR / PERTO / A_PISAR / SEM_LINHA; alerta = os três do meio
+                colisão           LIVRE / ATENCAO / AVISO / PERIGO, só com os objetos desta câmara;
+                                  alerta = AVISO ou PERIGO
 
 Resultados: docs/referencia/<nome>/metricas.md (tabelas para o README e o relatório) e metricas.json;
 imagens em data/referencia/<nome>/: <id>_original.png, <id>_referencia.png, <id>_processamento.png
@@ -41,11 +50,16 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import referencia  # noqa: E402
-from va_g05 import caminhos, decisao, estrada, geometria, leitura_bag, linhas, objetos, visual  # noqa: E402
+from va_g05 import aviso_colisao, caminhos, decisao, estrada, geometria, leitura_bag, linhas, objetos, visual  # noqa: E402
 from va_g05.seguimento import CATEGORIA  # noqa: E402
 
 IOU_OBJETOS = 0.5
 IOU_LINHAS = 0.5
+# alerta de cada aviso (precisão / recall): os estados que contam como "alerta"
+ALERTA = {"faixa_ao_lado": ("OCUPADA",), "tipo_linha": ("TRACEJADA",),
+          "saida_faixa": ("A_APROXIMAR", "PERTO", "A_PISAR"), "colisao": ("AVISO", "PERIGO")}
+NOME_ALERTA = {"faixa_ao_lado": "OCUPADA", "tipo_linha": "pode mudar (tracejada)",
+               "saida_faixa": "a aproximar / perto / a pisar", "colisao": "AVISO ou PERIGO"}
 LARGURA_LINHA_CULANE = 30 / 1640     # largura da linha (fração da largura da imagem), como no CULane
 
 
@@ -98,7 +112,8 @@ def prf(vp, fp, fn):
 class Processamento:
     """Os três detetores e a decisão local, como no processar_bag.py (opções por omissão)."""
 
-    def __init__(self):
+    def __init__(self, contexto_s=2.0):
+        self.contexto_s = contexto_s
         self.objetos = objetos.DetetorObjetos(confianca=0.25, classes=referencia.CLASSES)
         self.linhas = linhas.DetetorLinhas()
         self.estrada = estrada.DetetorEstrada()
@@ -106,18 +121,64 @@ class Processamento:
         print(f"Modelos: objetos {self.objetos.dispositivo}, linhas {self.linhas.dispositivo}, "
               f"estrada {self.estrada.dispositivo}")
 
-    def correr(self, img, cam, cal, corrigida, stamp_ns):
+    def detetar(self, img, cam, k):
+        caixas = self.objetos.detetar(img)
+        lns = self.linhas.detetar(img, geometria.corte_linhas(self.montagem, cam, k, img.shape[0]), cam)
+        return caixas, lns, self.estrada.detetar(img)
+
+    def contexto(self, amostra, im):
+        """As imagens (câmara, imagem corrigida, instante) das câmaras da amostra nos contexto_s antes da
+        imagem marcada (sem ela), lidas do bag; vazio se o bag não for encontrado."""
+        info = next((b for b in amostra["bags"] if b["nome"] == im["bag"]), None)
+        bag = referencia.encontrar_bag(info) if info else None
+        if bag is None or self.contexto_s <= 0:
+            return []
+        res = []
+        topicos = {t: c for c, t in info["camaras"].items()}
+        inicio = im["stamp_ns"] - int(self.contexto_s * 1e9)
+        for msg in leitura_bag.ler_mensagens(bag, list(topicos), leitura_bag.bag_tem_indice(bag), inicio,
+                                             im["stamp_ns"] - 1):
+            cam = topicos.get(msg.channel.topic)
+            cal = (amostra.get("calibracao") or {}).get(cam)
+            img = leitura_bag.imagem_bgr(msg.ros_msg)
+            if img is None or cam not in self.montagem["camaras"]:
+                continue
+            if cal and amostra.get("corrigida"):
+                img = referencia.corretor(cal)(img)
+            res.append((cam, img, msg.log_time_ns))
+        return res
+
+    def correr(self, amostra, im, img, cal, corrigida):
+        """Deteções da imagem marcada e os avisos do lado da sua câmara (depois do contexto)."""
+        cam, stamp_ns = im["camara"], im["stamp_ns"]
         h, w = img.shape[:2]
         k = geometria.matriz_intrinseca(leitura_bag.calibracao_de_dict(cal), w, h, corrigida) if cal else None
-        caixas = self.objetos.detetar(img)
-        lns = self.linhas.detetar(img, geometria.corte_linhas(self.montagem, cam, k, h), cam)
-        m = self.estrada.detetar(img)
-        faixa = None
+        caixas, lns, m = self.detetar(img, cam, k)
+        avisos = None
         if self.montagem and cal and cam in self.montagem["camaras"]:
-            r = decisao.DecisaoLocal(self.montagem).atualizar(cam, k, w, h, stamp_ns, m, caixas, lns, img)
+            dec = decisao.DecisaoLocal(self.montagem)
+            n_ctx = 0
+            for cam2, img2, t2 in self.contexto(amostra, im):
+                cal2 = (amostra.get("calibracao") or {}).get(cam2)
+                if not cal2:
+                    continue
+                h2, w2 = img2.shape[:2]
+                k2 = geometria.matriz_intrinseca(leitura_bag.calibracao_de_dict(cal2), w2, h2, corrigida)
+                c2, l2, m2 = self.detetar(img2, cam2, k2)
+                dec.atualizar(cam2, k2, w2, h2, t2, m2, c2, l2, img2)
+                n_ctx += 1
+            r = dec.atualizar(cam, k, w, h, stamp_ns, m, caixas, lns, img)
             lado = self.montagem["camaras"][cam].get("lado")
-            faixa = (r["faixa"].get(lado) or {}).get("estado")
-        return caixas, lns, m, faixa
+            f = r["faixa"].get(lado) or {}
+            nivel = max((aviso_colisao.NIVEL[o["nivel"]] for o in r["colisao"]["objetos"]
+                         if str(o.get("camara")) == str(cam)), default=0)
+            avisos = {"faixa_ao_lado": f.get("estado"),
+                      "tipo_linha": {"tracejada": "TRACEJADA", "continua": "CONTINUA"}.get(f.get("tipo_linha"),
+                                                                                         "NAO_VISIVEL"),
+                      "saida_faixa": (r["saida"].get(lado) or {}).get("estado"),
+                      "colisao": {v: e for e, v in aviso_colisao.NIVEL.items()}[nivel],
+                      "contexto": n_ctx}
+        return caixas, lns, m, avisos
 
 
 def desenho(img, caixas, lns, m, titulo):
@@ -145,6 +206,9 @@ def main():
     ap = argparse.ArgumentParser(description="Métricas de desempenho face à referência marcada (README 4.11).")
     ap.add_argument("nome", help="nome do conjunto (docs/referencia/<nome>)")
     ap.add_argument("--sem-imagens", action="store_true", help="não gravar as imagens de comparação")
+    ap.add_argument("--contexto-s", type=float, default=2.0,
+                    help="segundos de vídeo (das duas câmaras, do bag) antes de cada imagem marcada por onde a "
+                         "decisão passa antes dela, para os avisos (2; 0 = só a imagem marcada)")
     ap.add_argument("--figuras", type=int, default=0,
                     help="copiar N imagens de comparação para docs/img (as de maior desacordo nos objetos)")
     args = ap.parse_args()
@@ -160,7 +224,7 @@ def main():
     print(f"Conjunto {args.nome}: {len(amostra['imagens'])} imagens, {len(marcadas)} marcadas, "
           f"{len(marcadas) - len(usadas)} ignoradas, {len(usadas)} usadas.")
 
-    proc = Processamento()
+    proc = Processamento(args.contexto_s)
     destino_img = referencia.pasta_imagens(args.nome)
     obj = defaultdict(Counter)                     # (câmara|"total") -> {classe: vp/fp/fn}
     cat = defaultdict(Counter)
@@ -169,7 +233,8 @@ def main():
     lin = defaultdict(Counter)
     est = defaultdict(Counter)
     ious_est = defaultdict(list)
-    faixa = defaultdict(Counter)                   # câmara -> (ref, proc)
+    conf_avisos = defaultdict(Counter)             # aviso -> {(marcado, processamento): n}
+    n_contexto = []
     desacordo = []
     for n, im in enumerate(usadas, 1):
         a = anot[im["id"]]
@@ -180,7 +245,7 @@ def main():
             print(f"Aviso: {im['id']}: imagem em falta; ignorada.")
             continue
         h, w = img.shape[:2]
-        caixas_d, lns_d, m_d, faixa_d = proc.correr(img, cam, cal, amostra.get("corrigida", False), im["stamp_ns"])
+        caixas_d, lns_d, m_d, avisos_d = proc.correr(amostra, im, img, cal, amostra.get("corrigida", False))
         caixas_r, lns_r, m_r = referencia.caixas(a), referencia.linhas(a), referencia.mascara(a, w, h)
         print(f"\r  {n}/{len(usadas)}  {im['id']}", end="", flush=True)
 
@@ -225,9 +290,12 @@ def main():
             if m_r.any() or m_d.any():
                 ious_est[chave].append(iou_mascaras(m_r, m_d))
 
-        # faixa ao lado
-        if a.get("faixa_ao_lado"):
-            faixa[cam][(a["faixa_ao_lado"], faixa_d or "SEM_INFORMACAO")] += 1
+        # avisos (os marcados)
+        if avisos_d is not None:
+            n_contexto.append(avisos_d["contexto"])
+            for chave, _, _ in referencia.AVISOS:
+                if a.get(chave):
+                    conf_avisos[chave][(a[chave], avisos_d.get(chave) or "SEM_INFORMACAO")] += 1
 
         if not args.sem_imagens:
             destino_img.mkdir(parents=True, exist_ok=True)
@@ -244,6 +312,7 @@ def main():
     res = {"conjunto": args.nome, "imagens_usadas": len(usadas), "imagens_ignoradas": len(marcadas) - len(usadas),
            "criterios": {"iou_objetos": IOU_OBJETOS, "iou_linhas": IOU_LINHAS,
                          "largura_linha": "30 px a 1640 px (CULane), proporcional"},
+           "contexto_s": args.contexto_s,
            "objetos": {}, "categorias": {}, "linhas": {}, "estrada": {}, "faixa_ao_lado": {}}
     cams = sorted({im["camara"] for im in usadas})
     md = [f"# Métricas de desempenho: {args.nome}\n",
@@ -299,27 +368,42 @@ def main():
     md.append(tabela_md(["", "Linhas marcadas", "Linhas: precisão", "recall", "F1",
                          "Estrada: IoU", "IoU médio", "precisão", "recall"], linhas_md))
 
-    # faixa ao lado
-    md.append("\n## Aviso de mudança de faixa (faixa ao lado, só com essa imagem)\n")
-    estados_p = ["LIVRE", "OCUPADA", "SEM_FAIXA", "SEM_INFORMACAO"]
-    total_f = Counter()
-    for cam in cams:
-        total_f.update(faixa[cam])
-    if total_f:
-        linhas_md = [[f"**{r}**"] + [total_f[(r, p)] for p in estados_p] for r in referencia.ESTADOS_FAIXA]
-        md.append(tabela_md(["Marcado \\ Processamento"] + estados_p, linhas_md))
-        certos = sum(total_f[(e, e)] for e in referencia.ESTADOS_FAIXA)
-        n_f = sum(total_f.values())
-        vp, fp, fn = (total_f[("OCUPADA", "OCUPADA")],
-                      sum(v for (r, p), v in total_f.items() if p == "OCUPADA" and r != "OCUPADA"),
-                      sum(v for (r, p), v in total_f.items() if r == "OCUPADA" and p != "OCUPADA"))
+    # avisos
+    md.append("\n## Avisos (do lado da câmara)\n")
+    if n_contexto:
+        md.append(f"Decisão local com {args.contexto_s:g} s de vídeo antes de cada imagem (as duas câmaras, em média "
+                  f"{np.mean(n_contexto):.1f} imagens"
+                  + (f"; {sum(1 for n in n_contexto if n == 0)} sem contexto: bag não encontrado ou início do bag"
+                     if any(n == 0 for n in n_contexto) else "") + ").\n")
+    res["avisos"] = {}
+    for chave, nome, opcoes in referencia.AVISOS:
+        conf = conf_avisos[chave]
+        md.append(f"\n### {nome}\n")
+        if not conf:
+            md.append(f"Nenhuma imagem com este aviso marcado (anotar_referencia.py).\n")
+            continue
+        est_r = [e for e, _ in opcoes]
+        est_p = est_r + sorted({p for (_, p) in conf} - set(est_r))
+        md.append(tabela_md(["Marcado \\ Processamento"] + est_p,
+                            [[f"**{r}**"] + [conf[(r, p)] for p in est_p] for r in est_r]))
+        n_a = sum(conf.values())
+        certos = sum(conf[(e, e)] for e in est_r)
+        alerta = ALERTA[chave]
+        vp = sum(v for (r, p), v in conf.items() if r in alerta and p in alerta)
+        fp = sum(v for (r, p), v in conf.items() if r not in alerta and p in alerta)
+        fn = sum(v for (r, p), v in conf.items() if r in alerta and p not in alerta)
         p, r, f = prf(vp, fp, fn)
-        res["faixa_ao_lado"] = {"acerto": certos / n_f, "n": n_f, "ocupada": {"precisao": p, "recall": r, "f1": f},
-                                "matriz": {f"{a} -> {b}": v for (a, b), v in total_f.items()}}
-        md.append(f"\nAcerto: {pct(certos / n_f)} ({certos} de {n_f}); OCUPADA: precisão {pct(p)}, recall {pct(r)}. "
-                  "SEM_INFORMACAO = o processamento não viu o suficiente da faixa ao lado.\n")
-    else:
-        md.append("Nenhuma imagem com a faixa ao lado marcada (tecla F no anotar_referencia.py).\n")
+        res["avisos"][chave] = {"n": n_a, "acerto": certos / n_a,
+                                "alerta": {"estados": list(alerta), "vp": vp, "fp": fp, "fn": fn,
+                                           "precisao": p, "recall": r, "f1": f},
+                                "matriz": {f"{a_} -> {b_}": v for (a_, b_), v in conf.items()}}
+        md.append(f"\nAcerto: {pct(certos / n_a)} ({certos} de {n_a}); alerta ({NOME_ALERTA[chave]}): precisão "
+                  f"{pct(p)}, recall {pct(r)}, F1 {pct(f)}"
+                  + (". SEM_INFORMACAO = o processamento não viu o suficiente da faixa ao lado"
+                     if chave == "faixa_ao_lado" else "")
+                  + (". NAO_VISIVEL no processamento = não se sabe o tipo" if chave == "tipo_linha" else "") + ".\n")
+    if "faixa_ao_lado" in res["avisos"]:                     # o nome antigo (só a mudança de faixa)
+        res["faixa_ao_lado"] = res["avisos"]["faixa_ao_lado"]
 
     # figuras
     if args.figuras and not args.sem_imagens:

@@ -8,10 +8,13 @@ Usado pelo anotar_referencia.py (escolher as imagens e marcá-las) e pelo metric
 Um conjunto tem um nome e duas pastas:
   docs/referencia/<nome>/            (pequeno, pode ir para o git: é a "verdade" do relatório)
       amostra.json                   bags, câmaras, calibração usada e as imagens escolhidas
-      anotacoes/<id>.json            o que foi marcado em cada imagem (mesmo formato das deteções)
+      anotacoes/<id>.json            o que foi marcado em cada imagem (mesmo formato das deteções, e o
+                                     estado de cada aviso do lado da câmara: AVISOS)
       metricas.json, metricas.md     os resultados (metricas_referencia.py)
   data/referencia/<nome>/            (imagens; não vai para o git, refaz-se a partir dos bags)
       <id>_original.png              a imagem do bag, sem correção
+      <id>_antes.png, antes.json     a imagem da mesma câmara ~ANTES_S antes (para ver o movimento ao marcar
+                                     a colisão e a saída de faixa) e quantos segundos antes é
       <id>_referencia.png, <id>_processamento.png, <id>_comparacao.png   (metricas_referencia.py)
 
 As marcações são feitas na imagem CORRIGIDA da distorção (a que os modelos recebem), com as
@@ -33,6 +36,20 @@ PASTA_REF = caminhos.RAIZ / "docs" / "referencia"
 PASTA_IMG = caminhos.DADOS / "referencia"
 CLASSES = list(objetos.CLASSES_ESTRADA)            # as classes que o processamento mostra por omissão
 ESTADOS_FAIXA = ("LIVRE", "OCUPADA", "SEM_FAIXA")  # aviso de mudança de faixa, do lado da câmara
+# Os avisos marcados em cada imagem (do lado da câmara), para comparar com os do processamento:
+# (chave na anotação, nome, [(estado, texto do menu)]); None = por marcar (não entra nas métricas desse aviso)
+AVISOS = [
+    ("faixa_ao_lado", "Mudança de faixa", [(e, t) for e, t in zip(ESTADOS_FAIXA, ("livre", "ocupada", "sem faixa"))]),
+    ("tipo_linha", "Tipo de linha", [("TRACEJADA", "tracejada: pode mudar"), ("CONTINUA", "contínua: não pode mudar"),
+                                     ("NAO_VISIVEL", "não se vê")]),
+    ("saida_faixa", "Saída de faixa", [("OK", "ok (longe da linha)"), ("A_APROXIMAR", "a aproximar-se da linha"),
+                                       ("PERTO", "perto (< 0,3 m)"), ("A_PISAR", "a pisar a linha"),
+                                       ("SEM_LINHA", "sem linha nem berma")]),
+    ("colisao", "Colisão", [("LIVRE", "livre"), ("ATENCAO", "atenção (atrás, colado)"),
+                            ("AVISO", "aviso (chega em ≤ 3 s)"), ("PERIGO", "perigo (≤ 1,5 s / muito perto)")]),
+]
+ANTES_S = 1.0          # a imagem "antes" (movimento): a da mesma câmara mais perto de ANTES_S antes
+ANTES_JANELA_S = (0.4, 2.5)
 
 
 def pasta(nome):
@@ -127,13 +144,23 @@ def ler_amostra(nome):
 
 
 # --------------------------------------------------------------------------- imagens
+def _ler_antes(destino):
+    f = destino / "antes.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    except ValueError:
+        return {}
+
+
 def extrair_imagens(amostra, so_em_falta=True):
-    """Guarda em data/referencia/<nome>/ a imagem original de cada imagem da amostra (lida do bag)."""
+    """Guarda em data/referencia/<nome>/ a imagem original de cada imagem da amostra (lida do bag) e a da
+    mesma câmara ~ANTES_S antes (<id>_antes.png; antes.json: quantos segundos antes, ou None se não há)."""
     destino = pasta_imagens(amostra["nome"])
     destino.mkdir(parents=True, exist_ok=True)
+    antes = _ler_antes(destino)
     por_bag = {}
     for im in amostra["imagens"]:
-        if so_em_falta and (destino / f"{im['id']}_original.png").exists():
+        if so_em_falta and (destino / f"{im['id']}_original.png").exists() and im["id"] in antes:
             continue
         por_bag.setdefault(im["bag"], []).append(im)
     for info in amostra["bags"]:
@@ -145,10 +172,13 @@ def extrair_imagens(amostra, so_em_falta=True):
             print(f"Aviso: o bag {info['nome']} não foi encontrado ({info['caminho']}, nem em data/): "
                   f"faltam {len(pedidas)} imagens.")
             continue
-        faltam = {(im["camara"], im["stamp_ns"]): im for im in pedidas}
+        faltam = {(im["camara"], im["stamp_ns"]): im for im in pedidas
+                  if not (so_em_falta and (destino / f"{im['id']}_original.png").exists())}
         topicos = list(info["camaras"].values())
-        inicio, fim = min(s for _, s in faltam), max(s for _, s in faltam)
-        print(f"A ler {len(faltam)} imagens de {bag.name}...")
+        inicio = min(im["stamp_ns"] for im in pedidas) - int(ANTES_JANELA_S[1] * 1e9)
+        fim = max(im["stamp_ns"] for im in pedidas)
+        melhor = {}                                     # id -> (erro, dt_s, mensagem)
+        print(f"A ler {len(pedidas)} imagens de {bag.name}...")
         for m in leitura_bag.ler_mensagens(bag, topicos, leitura_bag.bag_tem_indice(bag), inicio, fim):
             cam = next((c for c, t in info["camaras"].items() if t == m.channel.topic), None)
             im = faltam.pop((cam, m.log_time_ns), None)
@@ -156,8 +186,37 @@ def extrair_imagens(amostra, so_em_falta=True):
                 img = leitura_bag.imagem_bgr(m.ros_msg)
                 if img is not None:
                     cv2.imwrite(str(destino / f"{im['id']}_original.png"), img)
-            if not faltam:
-                break
+            for im2 in pedidas:
+                dt = (im2["stamp_ns"] - m.log_time_ns) / 1e9
+                if im2["camara"] == cam and ANTES_JANELA_S[0] <= dt <= ANTES_JANELA_S[1]:
+                    erro = abs(dt - ANTES_S)
+                    if im2["id"] not in melhor or erro < melhor[im2["id"]][0]:
+                        melhor[im2["id"]] = (erro, dt, m.ros_msg)
+        for im in pedidas:
+            dt = None
+            if im["id"] in melhor:
+                _, dt, msg = melhor[im["id"]]
+                img = leitura_bag.imagem_bgr(msg)
+                if img is not None:
+                    cv2.imwrite(str(destino / f"{im['id']}_antes.png"), img)
+                else:
+                    dt = None
+            antes[im["id"]] = None if dt is None else round(dt, 2)
+    (destino / "antes.json").write_text(json.dumps(antes, indent=1), encoding="utf-8")
+
+
+def imagem_antes(amostra, im, corrigir=True):
+    """(imagem BGR da mesma câmara ~ANTES_S antes, corrigida; quantos segundos antes) ou (None, None)."""
+    destino = pasta_imagens(amostra["nome"])
+    dt = _ler_antes(destino).get(im["id"])
+    f = destino / f"{im['id']}_antes.png"
+    img = cv2.imread(str(f)) if dt is not None and f.exists() else None
+    if img is None:
+        return None, None
+    cal = (amostra.get("calibracao") or {}).get(im["camara"])
+    if corrigir and cal:
+        img = corretor(cal)(img)
+    return img, dt
 
 
 def imagem(amostra, im, corrigir=True):
@@ -195,7 +254,7 @@ def ler_anotacao(nome, im):
         return json.loads(f.read_text(encoding="utf-8"))
     return {"id": im["id"], "bag": im["bag"], "camara": im["camara"], "stamp_ns": im["stamp_ns"],
             "objetos": [], "linhas": [], "estrada_contornos": [], "estrada_buracos": [],
-            "faixa_ao_lado": None, "ignorar": False}
+            "faixa_ao_lado": None, "tipo_linha": None, "saida_faixa": None, "colisao": None, "ignorar": False}
 
 
 def gravar_anotacao(nome, a, largura, altura, corrigida):

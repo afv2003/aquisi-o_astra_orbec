@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-anotar_referencia.py - Marcar à mão a referência (objetos, linhas, área circulável e faixa ao lado)
-em imagens escolhidas ao acaso dos bags, para medir o desempenho da deteção (metricas_referencia.py).
-README, secção 4.11.
+anotar_referencia.py - Marcar à mão a referência (objetos, linhas, área circulável e o estado dos avisos)
+em imagens escolhidas ao acaso dos bags, para medir o desempenho da deteção e dos avisos
+(metricas_referencia.py). README, secção 4.11.
 
   python offline/anotar_referencia.py <nome> --bag <bag.mcap> [--bag <outro.mcap>] [--n 60]   criar e marcar
   python offline/anotar_referencia.py <nome>                                                 continuar a marcar
@@ -15,6 +15,13 @@ processamento (visual.py): objetos pela cor da classe, linhas a amarelo, área c
 Modos: O objetos, L linhas, E estrada (área circulável). Em cada imagem marca-se TUDO o que se vê
 dos três (o que não se marcar conta como "não existe"); uma imagem que não sirva (desfocada,
 tapada) marca-se com I (ignorar).
+
+Avisos (do lado da câmara: a 5 é a esquerda, a 8 a direita), em menus no painel (clicar no menu e
+escolher; ou as teclas, que passam à opção seguinte): F mudança de faixa (livre / ocupada / sem faixa),
+T tipo da linha da própria faixa (tracejada / contínua / não se vê), S saída de faixa (ok / a aproximar /
+perto / a pisar / sem linha) e C colisão (livre / atenção / aviso / perigo). Um aviso por marcar não entra
+nas métricas desse aviso. A aproximação (colisão, saída de faixa) vê-se melhor com o movimento: R mostra a
+imagem da mesma câmara ~1 s antes (outra vez R volta à imagem a marcar).
 """
 import argparse
 import sys
@@ -33,6 +40,8 @@ LARGURA_PAINEL = 330
 NOMES_PT = {"person": "peão", "bicycle": "bicicleta", "car": "carro", "motorcycle": "mota", "bus": "autocarro",
             "truck": "camião", "traffic light": "semáforo", "stop sign": "sinal STOP"}
 MODOS = {"objetos": "O", "linhas": "L", "estrada": "E"}
+TECLAS_AVISOS = {"f": "faixa_ao_lado", "t": "tipo_linha", "s": "saida_faixa", "c": "colisao"}
+TECLA_DO_AVISO = {v: k.upper() for k, v in TECLAS_AVISOS.items()}
 
 
 def distancia_linha(pontos, x, y):
@@ -58,6 +67,10 @@ class Anotador:
         self.arrasto = None             # caixa em curso: (x0, y0, x1, y1)
         self.ver = True                 # mostrar a marcação (V esconde, para ver a imagem limpa)
         self.alterada = False
+        self.menu = None                # aviso com o menu aberto (chave de referencia.AVISOS)
+        self.zonas = []                 # zonas clicáveis do painel: (x1, y1, x2, y2, ação)
+        self.ver_antes = False          # R: mostrar a imagem ~1 s antes
+        self.largura_vista = 0
         montagem = geometria.carregar_montagem() or {}
         self.lado = {c: v.get("lado") for c, v in (montagem.get("camaras") or {}).items()}
         self.escala = 2.0
@@ -73,6 +86,7 @@ class Anotador:
         self.escala = max(1.0, min(2.5, 1100 / self.w, 820 / self.h))
         self.a = referencia.ler_anotacao(self.nome, self.im)
         self.pontos, self.arrasto, self.alterada = [], None, False
+        self.menu, self.ver_antes, self.antes = None, False, None
 
     def gravar(self):
         self.terminar_poligono()
@@ -138,7 +152,33 @@ class Anotador:
             self.a[chave].pop()
             self.alterada = True
 
+    def escolher(self, chave, valor):
+        self.a[chave] = valor
+        self.alterada = True
+        self.menu = None
+
+    def seguinte(self, chave):
+        """Tecla do aviso: passa à opção seguinte (por marcar -> 1.ª -> ... -> por marcar)."""
+        ordem = [None] + [e for e, _ in dict((k, o) for k, _, o in referencia.AVISOS)[chave]]
+        atual = self.a.get(chave)
+        self.escolher(chave, ordem[(ordem.index(atual) + 1) % len(ordem)] if atual in ordem else ordem[1])
+
+    def clique_painel(self, x, y):
+        for x1, y1, x2, y2, acao in reversed(self.zonas):          # o menu aberto foi desenhado por último
+            if x1 <= x <= x2 and y1 <= y <= y2:
+                acao()
+                return
+        self.menu = None
+
     def rato(self, evento, x, y, flags, _):
+        if x >= self.largura_vista and self.largura_vista:
+            if evento == cv2.EVENT_LBUTTONDOWN:
+                self.clique_painel(x - self.largura_vista, y)
+            return
+        if self.menu is not None or self.ver_antes:
+            if evento in (cv2.EVENT_LBUTTONDOWN, cv2.EVENT_RBUTTONDOWN):
+                self.menu = None                       # clicar na imagem fecha o menu (a imagem antes não se marca)
+            return
         px, py = self.img_xy(x, y)
         if self.modo == "objetos":
             if evento == cv2.EVENT_LBUTTONDOWN:
@@ -183,10 +223,10 @@ class Anotador:
             self.buraco = not self.buraco
         elif c == "z":
             self.desfazer()
-        elif c == "f":
-            ordem = [None, *referencia.ESTADOS_FAIXA]
-            self.a["faixa_ao_lado"] = ordem[(ordem.index(self.a.get("faixa_ao_lado")) + 1) % len(ordem)]
-            self.alterada = True
+        elif c in TECLAS_AVISOS:
+            self.seguinte(TECLAS_AVISOS[c])
+        elif c == "r":
+            self.ver_antes = not self.ver_antes
         elif c == "i":
             self.a["ignorar"] = not self.a.get("ignorar")
             self.alterada = True
@@ -206,6 +246,8 @@ class Anotador:
 
     # ------------------------------------------------------------------ desenho
     def desenhar(self):
+        if self.ver_antes:
+            return self.desenhar_antes()
         img = self.img.copy()
         if self.ver:
             m = referencia.mascara(self.a, self.w, self.h)
@@ -233,6 +275,21 @@ class Anotador:
                 cv2.circle(img, tuple(int(v) for v in q), 3, cor, -1)
         if self.a.get("ignorar"):
             img = (img * 0.4).astype(np.uint8)
+        self.largura_vista = img.shape[1]
+        return np.hstack([img, self.painel(img.shape[0])])
+
+    def desenhar_antes(self):
+        """A imagem da mesma câmara ~1 s antes (sem marcação), para ver o movimento."""
+        if self.antes is None:
+            self.antes = referencia.imagem_antes(self.amostra, self.im)
+        img_a, dt = self.antes
+        tam = (round(self.w * self.escala), round(self.h * self.escala))
+        if img_a is None:
+            img = visual.imagem_espera(*tam, "Sem imagem antes", "nenhuma imagem desta câmara 0,4 a 2,5 s antes")
+        else:
+            img = cv2.resize(img_a, tam, interpolation=cv2.INTER_LINEAR)
+            img = visual.etiqueta_canto(img, f"{dt:.1f} s ANTES (R: voltar)")
+        self.largura_vista = img.shape[1]
         return np.hstack([img, self.painel(img.shape[0])])
 
     def painel(self, altura):
@@ -279,15 +336,44 @@ class Anotador:
             linha("dir. (sem polígono): apagar", cor=(156, 163, 175))
             linha("[B] buraco: " + ("SIM (tira área)" if self.buraco else "não"), f_b,
                   (239, 68, 68) if self.buraco else (156, 163, 175))
+        # --- avisos do lado da câmara: um menu por aviso ---
         y += 8
+        self.zonas = []
         lado = self.lado.get(self.im["camara"], "?")
-        fa = self.a.get("faixa_ao_lado") or "por marcar"
-        linha(f"[F] faixa ao lado ({lado}): {fa}", f_b, (255, 255, 255), 19)
-        linha("OCUPADA: veículo na faixa ao lado,", cor=(156, 163, 175), dy=17)
-        linha("do ângulo morto até ~20 m atrás", cor=(156, 163, 175), dy=24)
+        linha(f"Avisos (lado {lado})", f_b, (255, 255, 255), 21)
+        menu_aberto = None
+        for chave, nome, opcoes in referencia.AVISOS:
+            valor = self.a.get(chave)
+            texto = dict(opcoes).get(valor, "por marcar")
+            linha(f"[{TECLA_DO_AVISO[chave]}] {nome}", cor=(156, 163, 175), dy=17)
+            caixa = (14, y, LARGURA_PAINEL - 14, y + 22)
+            aberto = self.menu == chave
+            d.rectangle(caixa, fill=(45, 55, 72) if aberto else (35, 40, 50),
+                        outline=(59, 130, 246) if aberto else (75, 85, 99))
+            d.text((22, y + 3), texto, font=f_b if valor else f,
+                   fill=(255, 255, 255) if valor else (239, 68, 68))
+            d.polygon([(caixa[2] - 18, y + 8), (caixa[2] - 8, y + 8), (caixa[2] - 13, y + 14)], fill=(156, 163, 175))
+            self.zonas.append((*caixa, lambda k=chave: setattr(self, "menu", None if self.menu == k else k)))
+            if aberto:
+                menu_aberto = (chave, opcoes, y + 23)
+            y += 27
+        linha("por marcar (vermelho): fora das métricas", cor=(107, 114, 128), dy=16)
+        linha("[R] ver a imagem ~1 s antes (movimento)", cor=(156, 163, 175), dy=22)
         for t in ("[N]/[Espaço] guardar e seguinte", "[P] guardar e anterior", "[G] guardar e ir à por marcar",
                   "[Z] desfazer  [V] ver/esconder", "[I] ignorar imagem  [Q] sair"):
             linha(t, cor=(156, 163, 175), dy=18)
+        if menu_aberto:                               # a lista do menu aberto, por cima do resto
+            chave, opcoes, y0 = menu_aberto
+            itens = list(opcoes) + [(None, "(por marcar)")]
+            y0 = min(y0, altura - 22 * len(itens) - 2)
+            d.rectangle((14, y0, LARGURA_PAINEL - 14, y0 + 22 * len(itens)), fill=(30, 35, 44), outline=(59, 130, 246))
+            for j, (valor, texto) in enumerate(itens):
+                yy = y0 + 22 * j
+                if valor == self.a.get(chave):
+                    d.rectangle((15, yy + 1, LARGURA_PAINEL - 15, yy + 21), fill=(37, 99, 235))
+                d.text((22, yy + 3), texto, font=f, fill=(229, 231, 235) if valor else (156, 163, 175))
+                self.zonas.append((14, yy, LARGURA_PAINEL - 14, yy + 21,
+                                   lambda k=chave, v=valor: self.escolher(k, v)))
         return cv2.cvtColor(np.asarray(base), cv2.COLOR_RGB2BGR)
 
 
