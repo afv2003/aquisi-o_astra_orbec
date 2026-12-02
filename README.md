@@ -864,7 +864,7 @@ Num registo de duas câmaras escolhe-se **Ambas**, **Câmara 5** ou **Câmara 8*
 #### 4.10.1 Tab Resumo
 O mesmo resumo do fim do online (3.8), com filtro por trecho e câmara:
 * **Vídeo e registo:** bag e origem, câmaras, duração, correção, trechos.
-* **Modelos:** limiar e tempo médio de cada um, classes do YOLO, velocidade do processamento.
+* **Modelos:** limiar, dispositivo (GPU ou CPU) e tempo médio de cada um, classes do YOLO, velocidade do processamento.
 * **Linhas e área circulável:** linhas por imagem, % sem linhas, área circulável média, mínima e máxima.
 * **Deteções por categoria (YOLO):** deteções, média e máximo por imagem, % de imagens e confiança média (contadas imagem a imagem).
 * **Veículos por imagem** (com **Ambas**, por instante): média, máximo e % em cada gama de cores do mapa.
