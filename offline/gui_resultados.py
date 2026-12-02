@@ -470,7 +470,8 @@ class TabPercurso(ctk.CTkFrame):
         e = registo.ler_ensaio(self.mapa_ensaios[self.escolha_ensaio.get()])
         self.opcoes_trecho = {"Todos os trechos": [t["n"] for t in e.get("trechos", [])]}
         for t in e.get("trechos", []):
-            self.opcoes_trecho[f"Trecho {t['n']}  ({t.get('inicio_s', 0):.1f}–{t.get('fim_s', 0):.1f} s, "
+            do_online = f" = {t['trecho_online']} do online" if t.get("trecho_online") else ""
+            self.opcoes_trecho[f"Trecho {t['n']}{do_online}  ({t.get('inicio_s', 0):.1f}–{t.get('fim_s', 0):.1f} s, "
                                f"{texto_imagens(t)})"] = [t["n"]]
         self.escolha_trecho.configure(values=list(self.opcoes_trecho))
         self.escolha_trecho.set("Todos os trechos" if len(self.opcoes_trecho) > 2 else list(self.opcoes_trecho)[-1])

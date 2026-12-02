@@ -87,3 +87,26 @@ class EscritorMP4:
             return None
         return (f"{self.formato}, {self.tamanho[0]}x{self.tamanho[1]}, {self.n / self.fps:.1f} s a "
                 f"{self.fps:g} imagens/s")
+
+
+class VideoAoRitmo:
+    """Vídeo com o seu próprio relógio (t_s, em segundos): em cada instante, de 1/fps em 1/fps, fica a
+    imagem mais recente. Serve para o ritmo real (o instante de cada imagem na gravação) ou para o ritmo
+    do processamento (o tempo acumulado que o processamento levou). Com saltar_s, um salto maior do que
+    esse (o intervalo entre dois trechos) não é preenchido: o vídeo passa logo ao seguinte."""
+
+    def __init__(self, destino, fps=30.0, largura_max=None, saltar_s=None):
+        self.fps, self.saltar_s = float(fps), saltar_s
+        self.escritor = EscritorMP4(destino, fps, largura_max)
+        self.t_prox = self.t_ult = None
+
+    def escrever(self, img, t_s):
+        if self.t_prox is None or t_s < self.t_ult or (self.saltar_s is not None and t_s - self.t_ult > self.saltar_s):
+            self.t_prox = t_s
+        self.t_ult = t_s
+        while self.t_prox <= t_s + 1e-6:
+            self.escritor.escrever(img)
+            self.t_prox += 1.0 / self.fps
+
+    def fechar(self):
+        return self.escritor.fechar()
