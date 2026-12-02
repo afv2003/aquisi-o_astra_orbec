@@ -214,10 +214,6 @@ def verificar(timeout=1.0):
     return estado(medicao=medir(timeout=timeout))
 
 
-def _estado_txt(est):
-    return {True: "sincronizado", False: "NÃO sincronizado", None: "não verificado"}[est.get("ok")]
-
-
 def texto_completo(est):
     """Linha(s) para o terminal, com o que fazer quando o relógio não está certo."""
     if est.get("ok"):
@@ -230,11 +226,27 @@ def texto_completo(est):
             "sudo python3 src/va_g05/va_g05/relogio.py --acertar (README, secção 3.12).")
 
 
+def _nome_servidores(med):
+    """Servidor(es) NTP da medição: "pool.ntp.org" quando são todos do pool (pt.pool.ntp.org, ...)."""
+    nomes = [m.get("servidor", "") for m in med.get("servidores", [])] or [med.get("servidor", "")]
+    nomes = [n for n in dict.fromkeys(nomes) if n]
+    if nomes and all(n.endswith("pool.ntp.org") for n in nomes):
+        return "pool.ntp.org"
+    return ", ".join(nomes) or "NTP"
+
+
 def resumo_curto(est):
-    """Texto curto (resumo e GUI)."""
+    """Texto curto (resumo e GUI): o estado e o desvio face ao NTP, ex. "Não sincronizado (desvio de
+    +1.2 s face a pool.ntp.org)". Lê também o formato dos bags antigos (um só servidor)."""
     if not est:
-        return "não verificado"
-    return f"{_estado_txt(est)} ({est.get('texto', '')})"
+        return "Não verificado"
+    txt = {True: "Sincronizado", False: "Não sincronizado", None: "Não verificado"}[est.get("ok")]
+    med = est.get("medicao") or {}
+    d = med.get("desvio_ms")
+    if d is None:
+        return txt
+    desvio = f"{d:+.0f} ms" if abs(d) < 1000 else f"{d / 1000:+.1f} s"
+    return f"{txt} (desvio de {desvio} face a {_nome_servidores(med)})"
 
 
 def acertar(medicao):

@@ -92,7 +92,7 @@ Sessão real de 27/11 (~20 min de vídeo, 16 trechos; **autoestrada = trecho 3**
 * Os veículos são quase todos encontrados; os falsos positivos repetem-se: caixas duplicadas em carros estacionados, o suporte do lidar e sinais como "stop sign".
 * As linhas são o ponto fraco (5.1.5, 5.4.8): quase só a mais próxima, muito precisa na autoestrada; na estrada, os lancis contam como erro (regra do CULane).
 * Os avisos falham sobretudo por falta de linhas e pela área circulável: berma larga dada como faixa LIVRE (autoestrada), carros estacionados como OCUPADA (estrada). Nunca houve alarme falso de saída de faixa, e o "pode mudar" quase nunca aparece em erro. Os alertas de colisão estão sempre certos, mas chegam tarde a quem já está ao lado.
-* Limites da medida: uma sessão, de dia e com tempo seco; marcação a olho; os avisos foram medidos numa amostra do bag (1 imagem em cada 20), o que os penaliza.
+* Limites da medida: uma sessão, de dia e com tempo seco; marcação a olho.
 
 ![Referência e processamento](docs/img/referencia_exemplo.jpg)
 *Original | referência | processamento (câmara 5, trecho 3): o carro e a área circulável são encontrados; o CLRNet não vê as linhas nesta imagem.*

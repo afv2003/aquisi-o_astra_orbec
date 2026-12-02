@@ -491,7 +491,7 @@ def tratar_evento_online(msg):
         registador.metadados.setdefault("origem", {})["relogio"] = ev["relogio"]
         if not ev["relogio"].get("ok"):
             from va_g05 import relogio
-            print(f"\nAviso: no online, {relogio.resumo_curto(ev['relogio'])}: os instantes deste bag podem "
+            print(f"\nAviso: relógio do PC no online: {relogio.resumo_curto(ev['relogio'])}. Os instantes deste bag podem "
                   "não coincidir com os de outros PCs.")
     if ev.get("evento") == "sessao_inicio" and start_time_sec == 0:
         # bag sem índice: os tempos contam-se desde o início da sessão online (como com índice)
