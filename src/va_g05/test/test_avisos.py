@@ -194,6 +194,25 @@ def test_tipo_linha_classificar():
         assert tipo_linha.classificar(img, geo, (1.75, 0.0), d.p_tipo)[0] == tipo
 
 
+def test_tipo_linha_traco_comprido_nao_e_continua():
+    """Traços compridos (11 m) com intervalos curtos (3 m), como nas autoestradas: nunca "contínua"; e o
+    voto de uma imagem com uma interrupção impede "contínua" nas seguintes (não se sabe)."""
+    d = decisao.DecisaoLocal(MONTAGEM)
+    geo = d.grelha.geometria("5", K)[0]
+    x, y, ok = geo.pixel_para_chao(UU, VV)
+    img = np.full((ALTURA, LARGURA), 90, np.uint8)
+    img[ok & (np.abs(y - 1.75) < 0.075) & (np.mod(x, 14.0) < 11.0)] = 220
+    assert tipo_linha.classificar(img, geo, (1.75, 0.0), d.p_tipo)[0] != "continua"
+    votos = tipo_linha.TipoLinhas(d.p_tipo)
+    for i, t in enumerate(("interrompida", "continua", "continua")):
+        votos.juntar("esquerda", t, int(i * 0.5e9))
+    assert votos.tipo("esquerda", int(1.0e9)) is None
+    votos.limpar()
+    for i, t in enumerate(("tracejada", "tracejada")):
+        votos.juntar("esquerda", t, int(i * 0.5e9))
+    assert votos.tipo("esquerda", int(1.6e9)) == "tracejada" and votos.idade("esquerda", int(1.6e9)) == 1.1
+
+
 # ------------------------------------------------------------------ saída de faixa
 def test_saida_a_derivar():
     h = _correr(30, lambda t: dict(desvio=0.3 * t))

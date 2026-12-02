@@ -226,13 +226,16 @@ def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=N
     return res
 
 
-def juntar_tipo(faixa, tipos):
+def juntar_tipo(faixa, tipos, idades=None):
     """Junta a cada lado o tipo da linha da própria faixa (tipo_linha.py: "continua", "tracejada" ou None)
     e, num lado LIVRE, se pode mudar: linha tracejada -> True, contínua -> False, sem linha do CLRNet ou
-    tipo desconhecido -> None (não se sabe). Altera e devolve faixa."""
+    tipo desconhecido -> None (não se sabe). idades: {lado: s desde a última imagem em que se viu o tipo}
+    ("tipo_visto_ha_s"). Altera e devolve faixa."""
     for lado, info in (faixa or {}).items():
         tipo = (tipos or {}).get(lado) if info.get("faixa") == "linhas" else None
         info["tipo_linha"] = tipo
+        if tipo is not None and (idades or {}).get(lado) is not None:
+            info["tipo_visto_ha_s"] = idades[lado]
         if info.get("estado") == "LIVRE":
             info["pode_mudar"] = {"tracejada": True, "continua": False}.get(tipo)
     return faixa
@@ -249,10 +252,13 @@ def texto(info, ascii=False):
     """Texto curto de um lado (para o terminal e o painel; ascii=True para o desenho do OpenCV)."""
     e = info["estado"]
     if e == "LIVRE" and "pode_mudar" in info:
+        ha = info.get("tipo_visto_ha_s")
+        ha = (f", vista ha {ha:.1f} s" if ascii else f", vista há {ha:.1f} s") if ha is not None and ha >= 0.5 else ""
         if info["pode_mudar"] is True:
-            return "LIVRE - PODE MUDAR (linha tracejada)"
+            return f"LIVRE - PODE MUDAR (linha tracejada{ha})"
         if info["pode_mudar"] is False:
-            return "LIVRE - NAO PODE MUDAR (linha continua)" if ascii else "LIVRE - NÃO PODE MUDAR (linha contínua)"
+            return (f"LIVRE - NAO PODE MUDAR (linha continua{ha})" if ascii
+                    else f"LIVRE - NÃO PODE MUDAR (linha contínua{ha})")
         if info.get("faixa") == "linhas":
             return "LIVRE - tipo de linha desconhecido"
         return "LIVRE - linha nao vista: nao se sabe se pode mudar" if ascii else \
