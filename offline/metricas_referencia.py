@@ -7,6 +7,7 @@ README, secção 4.11.
   python offline/metricas_referencia.py <nome> --figuras 3          e copia 3 comparações para docs/img
   python offline/metricas_referencia.py <nome> --sem-imagens        só as métricas
   python offline/metricas_referencia.py <nome> --contexto-s 0       avisos só com a imagem marcada
+  python offline/metricas_referencia.py geral --juntar <a> <b>      o geral: soma as contagens já calculadas
 
 Em cada imagem marcada (e não ignorada) corre o MESMO processamento do offline (processar_bag.py):
 correção da distorção com a calibração da amostra, objetos (YOLO, classes e confiança por omissão),
@@ -34,7 +35,8 @@ Depois compara com a referência:
                 colisão           LIVRE / ATENCAO / AVISO / PERIGO, só com os objetos desta câmara;
                                   alerta = AVISO ou PERIGO
 
-Resultados: docs/referencia/<nome>/metricas.md (tabelas para o README e o relatório) e metricas.json;
+Resultados: docs/referencia/<nome>/metricas.md (tabelas para o README e o relatório) e metricas.json
+(com as contagens em "brutos", para o --juntar);
 imagens em data/referencia/<nome>/: <id>_original.png, <id>_referencia.png, <id>_processamento.png
 e <id>_comparacao.png (as três lado a lado, com as mesmas cores).
 """
@@ -202,6 +204,213 @@ def tabela_md(cabecalho, linhas_):
     return s + "".join("| " + " | ".join(str(c) for c in ln) + " |\n" for ln in linhas_)
 
 
+def _contagens(d):
+    """{chave: Counter{(a, b): n}} -> {chave: {"a|b": n}} (para o JSON)."""
+    return {str(k): {f"{a}|{b}": n for (a, b), n in c.items()} for k, c in d.items()}
+
+
+def _de_contagens(d):
+    return defaultdict(Counter, {k: Counter({tuple(ab.split("|", 1)): n for ab, n in c.items()})
+                                 for k, c in d.items()})
+
+
+def juntar_brutos(lista):
+    """Soma as contagens de vários conjuntos (cada uma do "brutos" de um metricas.json)."""
+    t = {"conjuntos": [], "imagens_usadas": 0, "imagens_ignoradas": 0, "contexto_s": None, "camaras": [],
+         "bags": [], "objetos": {}, "categorias": {}, "classificacao": {}, "trocas": {}, "linhas": {},
+         "estrada": {}, "ious_estrada": {}, "contexto": [], "avisos": {}}
+    for b in lista:
+        t["conjuntos"] += b["conjuntos"]
+        t["imagens_usadas"] += b["imagens_usadas"]
+        t["imagens_ignoradas"] += b["imagens_ignoradas"]
+        t["contexto_s"] = b["contexto_s"] if t["contexto_s"] in (None, b["contexto_s"]) else "vários"
+        t["camaras"] = sorted(set(t["camaras"]) | set(b["camaras"]))
+        t["bags"] = sorted(set(t["bags"]) | set(b["bags"]))
+        t["contexto"] += b["contexto"]
+        for chave in ("objetos", "categorias", "linhas", "estrada", "avisos"):
+            for k, c in b[chave].items():
+                d = t[chave].setdefault(k, {})
+                for x, n in c.items():
+                    d[x] = d.get(x, 0) + n
+        for chave in ("classificacao", "trocas"):
+            for x, n in b[chave].items():
+                t[chave][x] = t[chave].get(x, 0) + n
+        for k, v in b["ious_estrada"].items():
+            t["ious_estrada"].setdefault(k, []).extend(v)
+    return t
+
+
+def resultados(nome, b, origem):
+    """As tabelas (markdown) e o resumo (JSON) a partir das contagens de um conjunto (ou de vários juntos)."""
+    obj, cat = _de_contagens(b["objetos"]), _de_contagens(b["categorias"])
+    classif = Counter(b["classificacao"])
+    confusao_classes = Counter({tuple(k.split("|", 1)): v for k, v in b["trocas"].items()})
+    lin = defaultdict(Counter, {k: Counter(v) for k, v in b["linhas"].items()})
+    est = defaultdict(Counter, {k: Counter(v) for k, v in b["estrada"].items()})
+    ious_est = defaultdict(list, b["ious_estrada"])
+    conf_avisos = _de_contagens(b["avisos"])
+    n_contexto = b["contexto"]
+    usadas, ignoradas, cams = b["imagens_usadas"], b["imagens_ignoradas"], b["camaras"]
+    contexto_s = b["contexto_s"]
+    res = {"conjunto": nome, "conjuntos": b["conjuntos"], "imagens_usadas": usadas, "imagens_ignoradas": ignoradas,
+           "criterios": {"iou_objetos": IOU_OBJETOS, "iou_linhas": IOU_LINHAS,
+                         "largura_linha": "30 px a 1640 px (CULane), proporcional"},
+           "contexto_s": contexto_s,
+           "objetos": {}, "categorias": {}, "linhas": {}, "estrada": {}, "faixa_ao_lado": {}}
+    md = [f"# Métricas de desempenho: {nome}\n",
+          (f"Soma dos conjuntos {', '.join(b['conjuntos'])}: " if len(b["conjuntos"]) > 1 else "")
+          + f"{usadas} imagens marcadas à mão (câmaras {', '.join(cams)}; {ignoradas} ignoradas), "
+          f"bags: {', '.join(b['bags'])}. {origem}\n"]
+
+    # objetos
+    linhas_md = []
+    classes = sorted({c for (c, _) in obj["total"]}, key=lambda c: referencia.CLASSES.index(c)
+                     if c in referencia.CLASSES else 99)
+    for c in classes + ["total"]:
+        s = obj["total"]
+        vp, fp, fn = ((sum(v for (k, t), v in s.items() if t == x) for x in ("vp", "fp", "fn")) if c == "total"
+                      else (s[(c, "vp")], s[(c, "fp")], s[(c, "fn")]))
+        p, r, f = prf(vp, fp, fn)
+        res["objetos"][c] = {"vp": vp, "fp": fp, "fn": fn, "precisao": p, "recall": r, "f1": f}
+        linhas_md.append([f"**{c}**" if c == "total" else c, vp + fn, vp, fp, fn, pct(p), pct(r), pct(f)])
+    md.append("## Objetos (YOLO), por classe (IoU ≥ 0,5, mesma classe)\n")
+    md.append(tabela_md(["Classe", "Marcados", "VP", "FP", "FN", "Precisão", "Recall", "F1"], linhas_md))
+    linhas_md = []
+    for c in sorted({c for (c, _) in cat["total"]}):
+        s = cat["total"]
+        p, r, f = prf(s[(c, "vp")], s[(c, "fp")], s[(c, "fn")])
+        res["categorias"][c] = {"vp": s[(c, "vp")], "fp": s[(c, "fp")], "fn": s[(c, "fn")],
+                                "precisao": p, "recall": r, "f1": f}
+        linhas_md.append([c, s[(c, "vp")] + s[(c, "fn")], pct(p), pct(r), pct(f)])
+    md.append("\nPor categoria (um carro detetado como camião conta como certo):\n")
+    md.append(tabela_md(["Categoria", "Marcados", "Precisão", "Recall", "F1"], linhas_md))
+    tot = classif["certas"] + classif["erradas"]
+    res["classificacao"] = {"certas": classif["certas"], "erradas": classif["erradas"],
+                            "acerto": classif["certas"] / tot if tot else None,
+                            "trocas": {f"{a} -> {b}": v for (a, b), v in confusao_classes.most_common()}}
+    md.append(f"\nClassificação: das {tot} caixas encontradas (IoU ≥ 0,5, qualquer classe), "
+              f"{pct(res['classificacao']['acerto'])} com a classe certa"
+              + (" (trocas: " + ", ".join(f"{a} → {b} ×{v}" for (a, b), v in confusao_classes.most_common(5)) + ")"
+                 if confusao_classes else "") + ".\n")
+
+    # linhas e estrada, total e por câmara
+    linhas_md = []
+    for chave in cams + ["total"]:
+        s = lin[chave]
+        p, r, f = prf(s["vp"], s["fp"], s["fn"])
+        e = est[chave]
+        pe, re_, _ = prf(e["vp"], e["fp"], e["fn"])
+        iou = e["vp"] / (e["vp"] + e["fp"] + e["fn"]) if e["vp"] + e["fp"] + e["fn"] else None
+        miou = float(np.mean(ious_est[chave])) if ious_est[chave] else None
+        res["linhas"][chave] = {"vp": s["vp"], "fp": s["fp"], "fn": s["fn"], "precisao": p, "recall": r, "f1": f}
+        res["estrada"][chave] = {"iou": iou, "iou_medio": miou, "precisao": pe, "recall": re_}
+        nome = "**total**" if chave == "total" else f"câmara {chave}"
+        linhas_md.append([nome, s["vp"] + s["fn"], pct(p), pct(r), pct(f), pct(iou), pct(miou), pct(pe), pct(re_)])
+    md.append("\n## Linhas (CLRNet) e área circulável (YOLOP)\n")
+    md.append(tabela_md(["", "Linhas marcadas", "Linhas: precisão", "recall", "F1",
+                         "Estrada: IoU", "IoU médio", "precisão", "recall"], linhas_md))
+
+    # avisos
+    md.append("\n## Avisos (do lado da câmara)\n")
+    if n_contexto:
+        md.append(f"Decisão local com {contexto_s if isinstance(contexto_s, str) else f'{contexto_s:g}'} s de vídeo antes de cada imagem (as duas câmaras, em média "
+                  f"{np.mean(n_contexto):.1f} imagens"
+                  + (f"; {sum(1 for n in n_contexto if n == 0)} sem contexto: bag não encontrado ou início do bag"
+                     if any(n == 0 for n in n_contexto) else "") + ").\n")
+    res["avisos"] = {}
+    for chave, nome, opcoes in referencia.AVISOS:
+        conf = conf_avisos[chave]
+        md.append(f"\n### {nome}\n")
+        if not conf:
+            md.append(f"Nenhuma imagem com este aviso marcado (anotar_referencia.py).\n")
+            continue
+        est_r = [e for e, _ in opcoes]
+        est_p = est_r + sorted({p for (_, p) in conf} - set(est_r))
+        md.append(tabela_md(["Marcado \\ Processamento"] + est_p,
+                            [[f"**{r}**"] + [conf[(r, p)] for p in est_p] for r in est_r]))
+        n_a = sum(conf.values())
+        certos = sum(conf[(e, e)] for e in est_r)
+        alerta = ALERTA[chave]
+        vp = sum(v for (r, p), v in conf.items() if r in alerta and p in alerta)
+        fp = sum(v for (r, p), v in conf.items() if r not in alerta and p in alerta)
+        fn = sum(v for (r, p), v in conf.items() if r in alerta and p not in alerta)
+        p, r, f = prf(vp, fp, fn)
+        res["avisos"][chave] = {"n": n_a, "acerto": certos / n_a,
+                                "alerta": {"estados": list(alerta), "vp": vp, "fp": fp, "fn": fn,
+                                           "precisao": p, "recall": r, "f1": f},
+                                "matriz": {f"{a_} -> {b_}": v for (a_, b_), v in conf.items()}}
+        md.append(f"\nAcerto: {pct(certos / n_a)} ({certos} de {n_a}); alerta ({NOME_ALERTA[chave]}): precisão "
+                  f"{pct(p)}, recall {pct(r)}, F1 {pct(f)}"
+                  + (". SEM_INFORMACAO = o processamento não viu o suficiente da faixa ao lado"
+                     if chave == "faixa_ao_lado" else "")
+                  + (". NAO_VISIVEL no processamento = não se sabe o tipo" if chave == "tipo_linha" else "") + ".\n")
+    if "faixa_ao_lado" in res["avisos"]:                     # o nome antigo (só a mudança de faixa)
+        res["faixa_ao_lado"] = res["avisos"]["faixa_ao_lado"]
+
+    return md, res
+
+
+def _resumo(nomes_res):
+    """Tabela com os números principais, uma coluna por conjunto (o último é a soma)."""
+    def g(r, *ch):
+        for c in ch:
+            r = (r or {}).get(c)
+        return r
+    linhas_ = [
+        ("Imagens", lambda r: r["imagens_usadas"]),
+        ("Objetos: precisão", lambda r: pct(g(r, "objetos", "total", "precisao"))),
+        ("Objetos: recall", lambda r: pct(g(r, "objetos", "total", "recall"))),
+        ("Objetos: F1", lambda r: pct(g(r, "objetos", "total", "f1"))),
+        ("Veículos: precisão / recall", lambda r: f"{pct(g(r, 'categorias', 'veiculo', 'precisao'))} / "
+                                                   f"{pct(g(r, 'categorias', 'veiculo', 'recall'))}"),
+        ("Linhas: precisão", lambda r: pct(g(r, "linhas", "total", "precisao"))),
+        ("Linhas: recall", lambda r: pct(g(r, "linhas", "total", "recall"))),
+        ("Estrada: IoU", lambda r: pct(g(r, "estrada", "total", "iou"))),
+        ("Mudança de faixa: acerto", lambda r: pct(g(r, "avisos", "faixa_ao_lado", "acerto"))),
+        ("Mudança de faixa: OCUPADA precisão / recall",
+         lambda r: f"{pct(g(r, 'avisos', 'faixa_ao_lado', 'alerta', 'precisao'))} / "
+                   f"{pct(g(r, 'avisos', 'faixa_ao_lado', 'alerta', 'recall'))}"),
+        ("Tipo de linha: \"pode mudar\" errados (FP)", lambda r: g(r, "avisos", "tipo_linha", "alerta", "fp")),
+        ("Tipo de linha: tracejadas reconhecidas (recall)",
+         lambda r: pct(g(r, "avisos", "tipo_linha", "alerta", "recall"))),
+        ("Saída de faixa: acerto", lambda r: pct(g(r, "avisos", "saida_faixa", "acerto"))),
+        ("Colisão: acerto", lambda r: pct(g(r, "avisos", "colisao", "acerto"))),
+        ("Colisão: alerta precisão / recall",
+         lambda r: f"{pct(g(r, 'avisos', 'colisao', 'alerta', 'precisao'))} / "
+                   f"{pct(g(r, 'avisos', 'colisao', 'alerta', 'recall'))}"),
+    ]
+    return tabela_md([""] + [f"**{n}**" for n, _ in nomes_res],
+                     [[nome] + [f(r) if f(r) is not None else "—" for _, r in nomes_res] for nome, f in linhas_])
+
+
+def juntar(nome, conjuntos):
+    """O geral a partir dos conjuntos (p. ex. autoestrada e estrada): soma as contagens de cada metricas.json
+    (VP, FP, FN, píxeis, matrizes dos avisos) e recalcula as percentagens, como se fosse um só conjunto."""
+    lidos = []
+    for c in conjuntos:
+        f = referencia.pasta(c) / "metricas.json"
+        if not f.exists():
+            sys.exit(f"Erro: {f} não existe (python offline/metricas_referencia.py {c}).")
+        r = json.loads(f.read_text(encoding="utf-8"))
+        if "brutos" not in r:
+            sys.exit(f"Erro: {f} é antigo (sem as contagens); volta a correr: python offline/metricas_referencia.py {c}")
+        lidos.append((c, r))
+    md, res = resultados(nome, juntar_brutos([r["brutos"] for _, r in lidos]),
+                         f"Gerado com `python offline/metricas_referencia.py {nome} --juntar {' '.join(conjuntos)}` "
+                         f"(soma das contagens de cada conjunto, README 4.11).")
+    md.insert(2, "## Resumo por conjunto\n\n" + _resumo(lidos + [(nome, res)])
+              + "\nAs percentagens do total vêm da soma das contagens (VP, FP, FN, píxeis) e não da média das "
+                "percentagens.\n")
+    res["brutos"] = juntar_brutos([r["brutos"] for _, r in lidos])
+    pasta = referencia.pasta(nome)
+    pasta.mkdir(parents=True, exist_ok=True)
+    texto = "\n".join(md)
+    (pasta / "metricas.md").write_text(texto, encoding="utf-8")
+    (pasta / "metricas.json").write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(texto)
+    print(f"Guardado em: {pasta / 'metricas.md'} (e metricas.json)")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Métricas de desempenho face à referência marcada (README 4.11).")
     ap.add_argument("nome", help="nome do conjunto (docs/referencia/<nome>)")
@@ -211,7 +420,12 @@ def main():
                          "decisão passa antes dela, para os avisos (2; 0 = só a imagem marcada)")
     ap.add_argument("--figuras", type=int, default=0,
                     help="copiar N imagens de comparação para docs/img (as de maior desacordo nos objetos)")
+    ap.add_argument("--juntar", nargs="+", metavar="CONJUNTO",
+                    help="não processa: junta as métricas já calculadas destes conjuntos (somando as contagens) "
+                         "e grava-as em docs/referencia/<nome>/ (p. ex. o geral a partir de autoestrada e estrada)")
     args = ap.parse_args()
+    if args.juntar:
+        return juntar(args.nome, args.juntar)
 
     amostra = referencia.ler_amostra(args.nome)
     if amostra is None:
@@ -309,101 +523,17 @@ def main():
     print()
 
     # --------------------------------------------------------------- resultados
-    res = {"conjunto": args.nome, "imagens_usadas": len(usadas), "imagens_ignoradas": len(marcadas) - len(usadas),
-           "criterios": {"iou_objetos": IOU_OBJETOS, "iou_linhas": IOU_LINHAS,
-                         "largura_linha": "30 px a 1640 px (CULane), proporcional"},
-           "contexto_s": args.contexto_s,
-           "objetos": {}, "categorias": {}, "linhas": {}, "estrada": {}, "faixa_ao_lado": {}}
-    cams = sorted({im["camara"] for im in usadas})
-    md = [f"# Métricas de desempenho: {args.nome}\n",
-          f"{len(usadas)} imagens marcadas à mão (câmaras {', '.join(cams)}; {len(marcadas) - len(usadas)} ignoradas), "
-          f"bags: {', '.join(b['nome'] for b in amostra['bags'])}. Gerado com `python offline/metricas_referencia.py "
-          f"{args.nome}` (README 4.11).\n"]
-
-    # objetos
-    linhas_md = []
-    classes = sorted({c for (c, _) in obj["total"]}, key=lambda c: referencia.CLASSES.index(c)
-                     if c in referencia.CLASSES else 99)
-    for c in classes + ["total"]:
-        s = obj["total"]
-        vp, fp, fn = ((sum(v for (k, t), v in s.items() if t == x) for x in ("vp", "fp", "fn")) if c == "total"
-                      else (s[(c, "vp")], s[(c, "fp")], s[(c, "fn")]))
-        p, r, f = prf(vp, fp, fn)
-        res["objetos"][c] = {"vp": vp, "fp": fp, "fn": fn, "precisao": p, "recall": r, "f1": f}
-        linhas_md.append([f"**{c}**" if c == "total" else c, vp + fn, vp, fp, fn, pct(p), pct(r), pct(f)])
-    md.append("## Objetos (YOLO), por classe (IoU ≥ 0,5, mesma classe)\n")
-    md.append(tabela_md(["Classe", "Marcados", "VP", "FP", "FN", "Precisão", "Recall", "F1"], linhas_md))
-    linhas_md = []
-    for c in sorted({c for (c, _) in cat["total"]}):
-        s = cat["total"]
-        p, r, f = prf(s[(c, "vp")], s[(c, "fp")], s[(c, "fn")])
-        res["categorias"][c] = {"vp": s[(c, "vp")], "fp": s[(c, "fp")], "fn": s[(c, "fn")],
-                                "precisao": p, "recall": r, "f1": f}
-        linhas_md.append([c, s[(c, "vp")] + s[(c, "fn")], pct(p), pct(r), pct(f)])
-    md.append("\nPor categoria (um carro detetado como camião conta como certo):\n")
-    md.append(tabela_md(["Categoria", "Marcados", "Precisão", "Recall", "F1"], linhas_md))
-    tot = classif["certas"] + classif["erradas"]
-    res["classificacao"] = {"certas": classif["certas"], "erradas": classif["erradas"],
-                            "acerto": classif["certas"] / tot if tot else None,
-                            "trocas": {f"{a} -> {b}": v for (a, b), v in confusao_classes.most_common()}}
-    md.append(f"\nClassificação: das {tot} caixas encontradas (IoU ≥ 0,5, qualquer classe), "
-              f"{pct(res['classificacao']['acerto'])} com a classe certa"
-              + (" (trocas: " + ", ".join(f"{a} → {b} ×{v}" for (a, b), v in confusao_classes.most_common(5)) + ")"
-                 if confusao_classes else "") + ".\n")
-
-    # linhas e estrada, total e por câmara
-    linhas_md = []
-    for chave in cams + ["total"]:
-        s = lin[chave]
-        p, r, f = prf(s["vp"], s["fp"], s["fn"])
-        e = est[chave]
-        pe, re_, _ = prf(e["vp"], e["fp"], e["fn"])
-        iou = e["vp"] / (e["vp"] + e["fp"] + e["fn"]) if e["vp"] + e["fp"] + e["fn"] else None
-        miou = float(np.mean(ious_est[chave])) if ious_est[chave] else None
-        res["linhas"][chave] = {"vp": s["vp"], "fp": s["fp"], "fn": s["fn"], "precisao": p, "recall": r, "f1": f}
-        res["estrada"][chave] = {"iou": iou, "iou_medio": miou, "precisao": pe, "recall": re_}
-        nome = "**total**" if chave == "total" else f"câmara {chave}"
-        linhas_md.append([nome, s["vp"] + s["fn"], pct(p), pct(r), pct(f), pct(iou), pct(miou), pct(pe), pct(re_)])
-    md.append("\n## Linhas (CLRNet) e área circulável (YOLOP)\n")
-    md.append(tabela_md(["", "Linhas marcadas", "Linhas: precisão", "recall", "F1",
-                         "Estrada: IoU", "IoU médio", "precisão", "recall"], linhas_md))
-
-    # avisos
-    md.append("\n## Avisos (do lado da câmara)\n")
-    if n_contexto:
-        md.append(f"Decisão local com {args.contexto_s:g} s de vídeo antes de cada imagem (as duas câmaras, em média "
-                  f"{np.mean(n_contexto):.1f} imagens"
-                  + (f"; {sum(1 for n in n_contexto if n == 0)} sem contexto: bag não encontrado ou início do bag"
-                     if any(n == 0 for n in n_contexto) else "") + ").\n")
-    res["avisos"] = {}
-    for chave, nome, opcoes in referencia.AVISOS:
-        conf = conf_avisos[chave]
-        md.append(f"\n### {nome}\n")
-        if not conf:
-            md.append(f"Nenhuma imagem com este aviso marcado (anotar_referencia.py).\n")
-            continue
-        est_r = [e for e, _ in opcoes]
-        est_p = est_r + sorted({p for (_, p) in conf} - set(est_r))
-        md.append(tabela_md(["Marcado \\ Processamento"] + est_p,
-                            [[f"**{r}**"] + [conf[(r, p)] for p in est_p] for r in est_r]))
-        n_a = sum(conf.values())
-        certos = sum(conf[(e, e)] for e in est_r)
-        alerta = ALERTA[chave]
-        vp = sum(v for (r, p), v in conf.items() if r in alerta and p in alerta)
-        fp = sum(v for (r, p), v in conf.items() if r not in alerta and p in alerta)
-        fn = sum(v for (r, p), v in conf.items() if r in alerta and p not in alerta)
-        p, r, f = prf(vp, fp, fn)
-        res["avisos"][chave] = {"n": n_a, "acerto": certos / n_a,
-                                "alerta": {"estados": list(alerta), "vp": vp, "fp": fp, "fn": fn,
-                                           "precisao": p, "recall": r, "f1": f},
-                                "matriz": {f"{a_} -> {b_}": v for (a_, b_), v in conf.items()}}
-        md.append(f"\nAcerto: {pct(certos / n_a)} ({certos} de {n_a}); alerta ({NOME_ALERTA[chave]}): precisão "
-                  f"{pct(p)}, recall {pct(r)}, F1 {pct(f)}"
-                  + (". SEM_INFORMACAO = o processamento não viu o suficiente da faixa ao lado"
-                     if chave == "faixa_ao_lado" else "")
-                  + (". NAO_VISIVEL no processamento = não se sabe o tipo" if chave == "tipo_linha" else "") + ".\n")
-    if "faixa_ao_lado" in res["avisos"]:                     # o nome antigo (só a mudança de faixa)
-        res["faixa_ao_lado"] = res["avisos"]["faixa_ao_lado"]
+    brutos = {"conjuntos": [args.nome], "imagens_usadas": len(usadas),
+              "imagens_ignoradas": len(marcadas) - len(usadas), "contexto_s": args.contexto_s,
+              "camaras": sorted({im["camara"] for im in usadas}), "bags": [b["nome"] for b in amostra["bags"]],
+              "objetos": _contagens(obj), "categorias": _contagens(cat), "classificacao": dict(classif),
+              "trocas": {f"{x}|{y}": v for (x, y), v in confusao_classes.items()},
+              "linhas": {k: dict(v) for k, v in lin.items()}, "estrada": {k: dict(v) for k, v in est.items()},
+              "ious_estrada": {k: list(v) for k, v in ious_est.items()}, "contexto": n_contexto,
+              "avisos": _contagens(conf_avisos)}
+    md, res = resultados(args.nome, brutos,
+                         f"Gerado com `python offline/metricas_referencia.py {args.nome}` (README 4.11).")
+    res["brutos"] = brutos
 
     # figuras
     if args.figuras and not args.sem_imagens:
