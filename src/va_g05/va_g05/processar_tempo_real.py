@@ -83,6 +83,7 @@ from . import decisao           # grelha local (contrato da aula 10) e os três 
 from . import aviso_faixa       # aviso de mudança de faixa
 from . import aviso_saida_faixa  # aviso de saída de faixa
 from . import aviso_colisao     # aviso de colisão
+from . import resumo_avisos     # resumo dos avisos (estados, episódios, alertas), o mesmo do offline
 from . import relogio           # verificação da hora do PC (NTP)
 from . import caminhos          # config/, modelos/ e a pasta dos dados (data/)
 from . import outros_sensores   # parte 2: GNSS, odometria, TF do carro e estrada (de outros grupos), se existirem
@@ -454,6 +455,9 @@ def main():
     contagem = {f: {"faixa": {l: {} for l in aviso_faixa.LADOS}, "saida": {l: {} for l in aviso_faixa.LADOS},
                     "colisao": {}} for f in ("sessao", "trechos")}
 
+    # resumo dos avisos (resumo_avisos.py): a sessão inteira e cada trecho ("1", "2", ...)
+    resumo_av = {"sessao": resumo_avisos.ResumoAvisos()}
+
     def contar(filtro, aviso, estado, lado=None):
         c_ = contagem[filtro][aviso] if lado is None else contagem[filtro][aviso][lado]
         c_[estado] = c_.get(estado, 0) + 1
@@ -652,6 +656,9 @@ def main():
                             if gravador.trecho is not None:
                                 gravador.mensagem(chave, gravacao_online.cdr_string(texto_aviso), t_img)
                         # contagens (para o resumo) e o terminal (só quando o estado muda)
+                        resumo_av["sessao"].juntar(r, t_img)
+                        if trecho is not None:
+                            resumo_av.setdefault(str(trecho), resumo_avisos.ResumoAvisos()).juntar(r, t_img)
                         filtros = ("sessao", "trechos") if trecho is not None else ("sessao",)
                         mudancas = []
                         for lado in aviso_faixa.LADOS:
@@ -708,6 +715,10 @@ def main():
             print(f"Aviso: a gravação não terminou bem ({type(e).__name__}: {e}); o bag pode ficar sem "
                   "índice (o offline lê-o na mesma).")
         try:
+            ref_ns = inicio_ns()
+        except Exception:
+            ref_ns = None
+        try:
             gravar_resumo(sessao, inicio, fim, camaras, corretor, origem_calib, sem_correcao, sem_interface,
                           n_img, desligada, soma_ms, detetor_objetos, detetor_linhas, detetor_estrada,
                           nome_modelo, resumo_det, trechos, gravador,
@@ -720,6 +731,7 @@ def main():
                               "resolucao": grelha.res, "x": [grelha.x_min, grelha.x_max],
                               "y": [grelha.y_min, grelha.y_max], "camaras": montagem["camaras"]},
                           modo=modo, relogio_pc=est_relogio or None,
+                          resumo_av=resumo_av if grelha is not None else None, inicio_ref_ns=ref_ns,
                           origem=None if gravar else {"tipo": "reproducao", "bag": bag_reproducao,
                                                       **{k: v for k, v in (no_ros.reproducao or {}).items()
                                                          if k in ("inicio_ns", "duracao_s", "trechos", "relogio")}})
@@ -770,6 +782,16 @@ def _trecho_para_json(t, gravador):
                 for c, ints in t["intervalos_por_camara"].items()}}
 
 
+def _resumo_avisos_json(resumo_av, inicio_ns):
+    if not resumo_av:
+        return None
+    res = {k: r.para_json(inicio_ns) for k, r in resumo_av.items()}
+    por_trecho = [v for k, v in res.items() if k != "sessao"]
+    if por_trecho:
+        res["trechos"] = resumo_avisos.juntar_resumos(por_trecho)
+    return res
+
+
 def _complemento(intervalos, inicio, fim):
     """Partes de [inicio, fim] fora dos intervalos dados (ordenados)."""
     res, cursor = [], inicio
@@ -785,7 +807,7 @@ def _complemento(intervalos, inicio, fim):
 def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, sem_correcao, sem_interface,
                   n_img, desligada, soma_ms, det_obj, det_lin, det_est, nome_modelo, resumo_det,
                   trechos=(), gravador=None, info_grelha=None, avisos=None, modo="tempo real", relogio_pc=None,
-                  origem=None):
+                  origem=None, resumo_av=None, inicio_ref_ns=None):
     """Estatísticas da sessão (como no Resumo do offline) em data/<sessão>/resumo_online.json."""
     total = sum(n_img.values())
     # Filtros do resumo: a sessão inteira (tudo o que foi detetado), só os trechos gravados, e cada trecho
@@ -841,6 +863,9 @@ def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, se
         # avisos (imagens processadas em cada estado): mudança de faixa por lado ("sessao", "trechos"),
         # saída de faixa por lado ("saida"), colisão ("colisao"), e estados do planeador
         "decisao_local": avisos,
+        # resumo dos avisos (resumo_avisos.py, o mesmo do ensaio.json do offline): "sessao", "trechos" (todos
+        # juntos) e "1", "2", ... (cada trecho); "t_s" dos alertas em s desde o início da sessão
+        "avisos": _resumo_avisos_json(resumo_av, inicio_ref_ns),
         "resumos": resumos,                         # a sessão inteira (como antes)
         "resumos_por_filtro": resumos_por_filtro,   # "sessao", "trechos" e "1", "2", ... (cada trecho)
     }

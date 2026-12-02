@@ -3,7 +3,8 @@
 gui_resultados.py - Janela com os resultados dos registos de deteções (feitos pelo processar_bag.py).
 
 Duas tabs:
-  1. Resumo   - informação do registo e deteções por modelo e por categoria; filtro por trecho.
+  1. Resumo   - informação do registo, deteções por modelo e por categoria e os avisos (tempo em cada
+                estado e os alertas mais graves, com o instante); filtro por trecho.
   2. Percurso - escolhe-se um registo e um trecho (ou todos); para cada trecho:
                 (1) trajeto: coordenada de início e pontos clicados no mapa (a forma do caminho);
                 (2) pontos de referência: em instantes fixos do vídeo (a cada 5 s, contados desde o
@@ -44,6 +45,7 @@ from va_g05 import caminhos
 from va_g05 import leitura_bag
 from va_g05 import registo
 from va_g05 import relogio
+from va_g05 import resumo_avisos as registo_avisos
 from reproducao import ErroRegisto, Reproducao
 
 try:
@@ -355,6 +357,11 @@ class TabResumo(ctk.CTkFrame):
         linhas_chave_valor(c, pares)
         # --- Linhas e área circulável, deteções por categoria e veículos (gui_comum.py) ---
         gui_comum.desenhar_deteccoes(self.corpo, resumo, mod)
+        # --- Avisos dos trechos escolhidos (ensaio.json; os mesmos do online): tempo em cada estado e os
+        # alertas mais graves, com o instante desde o início do bag ---
+        com_avisos = [t["avisos"] for t in trechos if t.get("avisos")]
+        gui_comum.desenhar_avisos(self.corpo, registo_avisos.juntar_resumos(com_avisos) if com_avisos else None, 2,
+                                  "início do bag")
 
 
 # --------------------------------------------------------------------------- #

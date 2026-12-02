@@ -4,7 +4,8 @@ resumo_online.py - Janela com o resumo de uma sessão de processamento em tempo 
 
 Aberta pelo scripts/online.sh no fim do processamento (só com janela; com -i não abre). Mostra o
 mesmo que a tab Resumo do gui_resultados.py (offline), sem o percurso: sessão e câmaras, modelos,
-linhas e área circulável, deteções por categoria e veículos, e os trechos gravados.
+linhas e área circulável, deteções por categoria e veículos, os avisos (tempo em cada estado e os
+alertas mais graves, com o instante) e os trechos gravados.
 Filtros: «Registo» (a sessão inteira, tudo o que foi detetado; todos os trechos gravados; ou um
 trecho) e, com duas câmaras, «Ambas», «Câmara 5» ou «Câmara 8».
 Lê o resumo_online.json gravado pelo processar_tempo_real.py.
@@ -181,17 +182,20 @@ class ResumoOnline(ctk.CTk):
             tot = sum(cont.values())
             return "  ·  ".join(f"{k.replace('_', ' ')} {v / tot:.0%}" for k, v in
                                 sorted(cont.items(), key=lambda kv: -kv[1])) if tot else "—"
-        f_ = "trechos" if filtro != "sessao" and dl.get("trechos") else "sessao"
-        avisos = dl.get(f_) or {}
-        for lado in ("esquerda", "direita"):
-            if avisos.get(lado):
-                pares.append((f"Mudança ({lado[:3]}.)", percentagens(avisos[lado])))
-        saida = (dl.get("saida") or {}).get(f_) or {}
-        for lado in ("esquerda", "direita"):
-            if saida.get(lado):
-                pares.append((f"Saída ({lado[:3]}.)", percentagens(saida[lado])))
-        if (dl.get("colisao") or {}).get(f_):
-            pares.append(("Colisão", percentagens(dl["colisao"][f_])))
+        av_todos = r.get("avisos")
+        if av_todos is None and dl:
+            # resumo antigo (sem "avisos"): as percentagens dos avisos aqui, como antes
+            f_ = "trechos" if filtro != "sessao" and dl.get("trechos") else "sessao"
+            avisos = dl.get(f_) or {}
+            for lado in ("esquerda", "direita"):
+                if avisos.get(lado):
+                    pares.append((f"Mudança ({lado[:3]}.)", percentagens(avisos[lado])))
+            saida = (dl.get("saida") or {}).get(f_) or {}
+            for lado in ("esquerda", "direita"):
+                if saida.get(lado):
+                    pares.append((f"Saída ({lado[:3]}.)", percentagens(saida[lado])))
+            if (dl.get("colisao") or {}).get(f_):
+                pares.append(("Colisão", percentagens(dl["colisao"][f_])))
         if dl.get("planeador"):
             pares.append(("A* (sessão)", percentagens(dl["planeador"])))
         if tempos.get("total"):
@@ -201,11 +205,18 @@ class ResumoOnline(ctk.CTk):
         # --- Linhas e área circulável, deteções por categoria e veículos (iguais ao offline) ---
         gui_comum.desenhar_deteccoes(self.corpo, resumo, mod)
 
+        # --- Avisos: tempo em cada estado e os alertas mais graves (resumo_avisos.py, os mesmos do offline) ---
+        linha = 2
+        if av_todos is not None:
+            gui_comum.desenhar_avisos(self.corpo, av_todos.get(filtro), linha, "início da sessão")
+            linha += 1
+
         # --- Trechos gravados (os selecionados; na sessão inteira, todos) ---
         if self.trechos:
             mostrar = trechos_sel or self.trechos
             c = cartao(self.corpo, "Trechos gravados" + ("" if filtro == "sessao" else "  (selecionados)"))
-            c.grid(row=2, column=0, columnspan=3, sticky="nsew", padx=6, pady=6)
+            c.grid(row=linha, column=0, columnspan=3, sticky="nsew", padx=6, pady=6)
+            linha += 1
             pares = []
             for t in mostrar:
                 partes = []
@@ -229,7 +240,7 @@ class ResumoOnline(ctk.CTk):
         if duas and desligadas:
             ctk.CTkLabel(self.corpo, text="Enquanto uma câmara esteve desligada, os veículos por instante "
                                           "contam só a outra.", text_color=TEXTO_3,
-                         font=ctk.CTkFont(size=11), anchor="w").grid(row=3, column=0, columnspan=3, sticky="w",
+                         font=ctk.CTkFont(size=11), anchor="w").grid(row=linha, column=0, columnspan=3, sticky="w",
                                                                      padx=10, pady=(0, 8))
 
 

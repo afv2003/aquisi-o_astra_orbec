@@ -257,3 +257,47 @@ def test_corte_linhas():
                      "8": {**MONTAGEM["camaras"]["8"], "corte_linhas": "modelo"}}}
     assert 0.08 < geometria.corte_linhas(m, "5", K, ALTURA) < 0.16
     assert geometria.corte_linhas(m, "8", K, ALTURA) is None
+
+
+# --------------------------------------------------------------------------- resumo dos avisos
+def _r(faixa_esq="LIVRE", saida_dir="OK", colisao="LIVRE", **extra):
+    return {"faixa": {"esquerda": {"estado": faixa_esq, **extra}, "direita": {"estado": "SEM_FAIXA"}},
+            "saida": {"esquerda": {"estado": "OK", "distancia_m": 1.2},
+                      "direita": {"estado": saida_dir, "distancia_m": 0.2 if saida_dir == "PERTO" else 1.0}},
+            "colisao": {"estado": colisao, "zona": "atras" if colisao != "LIVRE" else None, "objetos": []}}
+
+
+def test_resumo_avisos_estados_e_episodios():
+    """Estados contados por imagem; imagens seguidas do mesmo aviso juntam-se num alerta (o nível mais grave);
+    só os de nível 2 ou 3 ficam na lista, com o instante desde o início."""
+    from va_g05 import resumo_avisos
+    ra = resumo_avisos.ResumoAvisos()
+    t0 = 10_000_000_000
+    seq = [_r(), _r("OCUPADA"), _r("OCUPADA", angulo_morto=True), _r("OCUPADA"), _r(), _r(), _r(), _r(),
+           _r(saida_dir="PERTO"), _r(colisao="PERIGO"), _r()]
+    for i, r in enumerate(seq):                       # uma imagem a cada 0,5 s
+        ra.juntar(r, t0 + i * 500_000_000)
+    res = ra.para_json(t0)
+    assert res["imagens"] == len(seq)
+    assert res["estados"]["faixa"]["esquerda"] == {"LIVRE": 8, "OCUPADA": 3}
+    assert res["estados"]["faixa"]["direita"] == {"SEM_FAIXA": 11}
+    assert res["estados"]["colisao"] == {"LIVRE": 10, "PERIGO": 1}
+    ev = {(e["aviso"], e["lado"]): e for e in res["eventos"]}
+    assert ev[("faixa", "esquerda")]["nivel"] == 2 and ev[("faixa", "esquerda")]["t_s"] == 0.5
+    assert ev[("faixa", "esquerda")]["duracao_s"] == 1.0
+    assert ev[("saida", "direita")]["nivel"] == 2
+    assert ev[("colisao", "atras")]["nivel"] == 3 and ev[("colisao", "atras")]["t_s"] == 4.5
+    assert res["episodios"]["faixa"] == {"2": 1}
+    todos = resumo_avisos.juntar_resumos([res, res])
+    assert todos["imagens"] == 2 * len(seq) and len(todos["eventos"]) == 2 * len(res["eventos"])
+
+
+def test_resumo_avisos_separa_episodios_afastados():
+    """Dois alertas do mesmo aviso separados por mais de 1 s são dois episódios; os de nível 1 só se contam."""
+    from va_g05 import resumo_avisos
+    ra = resumo_avisos.ResumoAvisos()
+    for t_s, e in ((0, "OCUPADA"), (0.5, "LIVRE"), (2.0, "OCUPADA"), (2.5, "LIVRE"), (4.0, "LIVRE")):
+        ra.juntar(_r(e), int(t_s * 1e9))
+    res = ra.para_json(0)
+    assert res["episodios"]["faixa"] == {"1": 2}
+    assert res["eventos"] == []
