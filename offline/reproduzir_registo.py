@@ -12,10 +12,18 @@ o exportar para um vídeo .mp4.
   python offline/reproduzir_registo.py <pasta_do_ensaio> --trecho 2 # só o trecho 2
   python offline/reproduzir_registo.py <pasta_do_ensaio> --exportar # grava trecho_<N>.mp4 na pasta do ensaio
   python offline/reproduzir_registo.py <pasta_do_ensaio> --camara 8 # registo de duas câmaras: só a câmara 8
+  python offline/reproduzir_registo.py <pasta_do_ensaio> --ritmo processamento --exportar
+                                                                    # ao ritmo a que o processamento correu
 
 O ecrã é o do processar_bag.py: as câmaras lado a lado (5 à esquerda, 8 à direita), a vista de cima
 (grelha local) e a coluna dos avisos registados (--sem-grelha: só as câmaras). O vídeo exportado é o
-mesmo ecrã, ao ritmo da gravação, em H.264 (video.py; precisa do imageio-ffmpeg, no requirements.txt).
+mesmo ecrã, em H.264 (video.py; precisa do imageio-ffmpeg, no requirements.txt).
+
+Ritmo (--ritmo), na janela e no vídeo exportado:
+  gravacao       (omissão) o tempo real: o ritmo a que as imagens foram gravadas
+  processamento  cada imagem dura o tempo que o processamento levou com ela (tempos_ms do registo), ou
+                 seja, a frequência de análise (ex.: ~9 imagens/s com GPU, ~2 em CPU, nas duas câmaras)
+  janela         o mesmo, mais o desenho e a espera da janela (como se viu no processar_bag.py com janela)
 """
 import argparse
 import sys
@@ -42,6 +50,9 @@ parser.add_argument("--sem-interface", action="store_true",
                     help="Não mostrar o vídeo (só com --exportar; é mais rápido)")
 parser.add_argument("--camara", type=str, default=None,
                     help="Num registo de duas câmaras, mostrar só esta (5 ou 8). Por omissão: todas, lado a lado")
+parser.add_argument("--ritmo", choices=("gravacao", "processamento", "janela"), default="gravacao",
+                    help="gravacao: tempo real (omissão); processamento: o tempo que cada imagem levou a processar "
+                         "(a frequência de análise); janela: o mesmo, com o desenho da janela")
 parser.add_argument("--sem-grelha", action="store_true",
                     help="Só as câmaras, sem a vista de cima nem a coluna dos avisos")
 parser.add_argument("--bag", type=str, default=None,
@@ -64,7 +75,8 @@ def descrever_trechos(ensaio):
         intervalo = f"{ini:7.1f} s a {fim:7.1f} s" if ini is not None else ""
         por_cam = t.get("imagens_por_camara") or {}
         extra = (" - " + ", ".join(f"câmara {c}: {n}" for c, n in por_cam.items())) if len(por_cam) > 1 else ""
-        print(f"    trecho {t['n']}: {intervalo}  ({t['imagens']} imagens{extra})")
+        do_online = f" (trecho {t['trecho_online']} do online)" if t.get("trecho_online") else ""
+        print(f"    trecho {t['n']}{do_online}: {intervalo}  ({t['imagens']} imagens{extra})")
         inicio = ensaio.get("bag", {}).get("inicio_ns") or 0
         for c, ints in (t.get("intervalos_por_camara") or {}).items():
             # registo juntado, ou câmara desligada no online (tecla D): onde cada câmara foi registada
@@ -134,7 +146,12 @@ if not args.sem_interface:
           "[1] [2] [3] : Velocidade: tempo real / 2x mais lento / 3x mais lento\n"
           "[-] [+]  : Mais lento / mais rápido (passos de 0.5x, entre 1x e 3x)\n"
           "[N]      : Passar ao trecho seguinte\n[Q]      : Sair\n"
-          "(a velocidade só afeta a visualização; o vídeo exportado fica sempre em tempo real)")
+          "(a velocidade só afeta a visualização; o vídeo exportado fica ao ritmo escolhido: "
+          + {"gravacao": "o tempo real", "processamento": "o do processamento",
+             "janela": "o do processamento com a janela"}[args.ritmo] + ")")
+if args.ritmo != "gravacao" and not rep.total_medio_ms:
+    print("Aviso: o registo não tem os tempos do processamento; o ritmo fica o da gravação.")
+    args.ritmo = "gravacao"
 
 # Abrandamento da visualização: 1 = tempo real, 3 = três vezes mais lento
 abrandar = 1.0
@@ -162,6 +179,7 @@ for t in trechos:
     escritor = None
     # só uma câmara de um registo com duas: o nome do vídeo diz qual
     sufixo = f"_camara{rep.camaras[0]}" if len(rep.camaras_registo) > len(rep.camaras) else ""
+    sufixo += "" if args.ritmo == "gravacao" else f"_ritmo_{args.ritmo}"
     caminho_video = pasta / f"trecho_{t['n']}{sufixo}.mp4"
     if args.exportar:
         dur = (t["fim_ns"] - t["inicio_ns"]) / 1e9
@@ -169,6 +187,13 @@ for t in trechos:
     t_anterior = None
     n_img, sem_det = 0, 0
     for t_ns, frame, dados in rep.imagens(t):
+        # instante deste ecrã no vídeo: o da gravação, ou o tempo de processamento acumulado
+        if args.ritmo == "gravacao":
+            t_video = (t_ns - t["inicio_ns"]) / 1e9
+        else:
+            t_video = rep.t_processamento_s
+            if args.ritmo == "janela":                   # + o desenho e a espera da janela, por imagem
+                t_video += rep.n_processadas * rep.desenho_medio_ms / 1000.0
         t0 = time.perf_counter()
         if any(d is None for d in dados.values()):
             sem_det += 1
@@ -177,22 +202,28 @@ for t in trechos:
 
         if args.exportar:
             if escritor is None:
-                escritor = video.EscritorMP4(caminho_video, fps)
-            escritor.escrever(frame)
+                escritor = (video.EscritorMP4(caminho_video, fps) if args.ritmo == "gravacao"
+                            else video.VideoAoRitmo(caminho_video, 30.0))
+            if args.ritmo == "gravacao":
+                escritor.escrever(frame)
+            else:
+                escritor.escrever(frame, t_video)
 
         if args.sem_interface:
             if n_img % 15 == 0:
                 print(f"\r  {n_img}/{n_video} imagens", end="", flush=True)
             continue
         # indicador da velocidade (só na janela; o vídeo exportado já foi escrito sem ele)
-        visual.etiqueta_canto(frame, "tempo real" if abrandar == 1 else f"{abrandar:g}x mais lento")
+        base = {"gravacao": "tempo real", "processamento": "ritmo do processamento",
+                "janela": "ritmo do processamento com a janela"}[args.ritmo]
+        visual.etiqueta_canto(frame, base if abrandar == 1 else f"{base}, {abrandar:g}x mais lento")
         if rep.duas and not janela_ajustada:
             cv2.resizeWindow(janela, w, h)
             janela_ajustada = True
         cv2.imshow(janela, frame)
-        intervalo_ms = (t_ns - t_anterior) / 1e6 if t_anterior else 33.0
-        intervalo_ms = intervalo_ms if 0 < intervalo_ms < 1000 else 33.0
-        t_anterior = t_ns
+        intervalo_ms = (t_video - t_anterior) * 1000 if t_anterior is not None else 33.0
+        intervalo_ms = intervalo_ms if 0 < intervalo_ms < 5000 else 33.0
+        t_anterior = t_video
         espera = max(1, int(intervalo_ms * abrandar - (time.perf_counter() - t0) * 1000))
         tecla = cv2.waitKey(espera) & 0xFF
         tecla_velocidade(tecla)
