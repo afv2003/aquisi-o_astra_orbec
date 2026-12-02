@@ -12,15 +12,20 @@ lado, também projetados). Um ponto é "pintado" se for contraste_min níveis ma
 dos dois lados; procura-se até deslocamento_deteccao_m para cada lado (a projeção não é exata).
 Ao longo da linha vista:
   contínua    pelo menos frac_continua dos pontos pintados, com um troço pintado de pelo menos
-              min_continua_m (mais comprido do que um traço: senão, pode ser um traço só);
+              min_continua_m (mais comprido do que um traço: senão, pode ser um traço só) e sem nenhum troço
+              sem pintura de min_intervalo_m ou mais (também nas pontas): nas autoestradas há traços de 9 a
+              12 m que enchem quase toda a linha vista, e o que os distingue é o asfalto antes ou depois;
+  interrompida  pintura com um troço sem pintura de min_intervalo_m ou mais, sem o padrão de uma tracejada:
+              não se sabe o tipo, mas não é contínua (conta contra "contínua" nas imagens seguintes);
   tracejada   entre frac_min e frac_max_tracejada pintados, com pelo menos dois traços (min_traco_m),
               um intervalo sem pintura entre eles (min_intervalo_m) e nenhum troço pintado mais comprido do que
               max_traco_m (em Portugal, traços de 2 a 4 m e intervalos de 5 a 10 m; uma linha contínua
               meio tapada ou que se perde ao longe tem um troço pintado comprido e fica "não se sabe");
   None        não se sabe: poucos pontos vistos (min_pontos), linha gasta ou tapada (menos de frac_min),
               ou um padrão que não é nenhum dos dois.
-Cada câmara classifica a linha do seu lado; o tipo de cada lado é o mais frequente nas últimas
-validade_s (TipoLinhas), para não mudar com uma imagem só.
+Cada câmara classifica a linha do seu lado; o tipo de cada lado vem das últimas validade_s (TipoLinhas):
+pelo menos min_votos imagens com tipo, todas iguais, para não mudar com uma imagem só (numa imagem em que o
+CLRNet não vê a linha, o tipo pode vir das anteriores: o texto diz "vista há ... s").
 
 Uma linha pintada tem estrada dos dois lados: com a área circulável do YOLOP, os pontos em que o asfalto
 de um dos lados não é estrada (lancil, passeio, relva) não contam; um lancil, claro como a pintura,
@@ -41,8 +46,7 @@ POR_OMISSAO = {"x_ini": -2.0, "x_fim": -22.0, "passo_m": 0.2, "lado_m": 0.4, "de
                "contraste_min": 25.0, "min_pontos": 25, "frac_min": 0.2, "frac_continua": 0.8,
                "frac_max_tracejada": 0.7, "min_traco_m": 0.6, "max_traco_m": 6.0, "min_intervalo_m": 1.0,
                "deslocamento_deteccao_m": 0.1, "min_comprimento_m": 4.0, "min_continua_m": 10.0,
-               "validade_s": 2.0,
-               "min_votos": 2}
+               "extensao_m": 5.0, "validade_s": 2.0, "min_votos": 2}
 
 
 def parametros(montagem):
@@ -68,11 +72,25 @@ def classificar(cinza, geo, linha, p, mascara_carro=None, detalhe=False, estrada
     return _classificar(cinza, geo, xs, a + b * xs, p, float(p["deslocamento_m"]), mascara_carro, detalhe, estrada)
 
 
+def _prolongar(x, y, xs, troco_m=4.0):
+    """y nos xs: ao longo da linha (x, y ordenados por x) e, fora dela, a reta dos troco_m da ponta mais perto."""
+    ys = np.interp(xs, x, y)
+    for fora, perto in ((xs > x[-1], x >= x[-1] - troco_m), (xs < x[0], x <= x[0] + troco_m)):
+        if fora.any():
+            xx, yy = (x[perto], y[perto]) if perto.sum() >= 2 and np.ptp(x[perto]) > 0.5 else (x, y)
+            b, a = np.polyfit(xx, yy, 1)
+            ys[fora] = a + b * xs[fora]
+    return ys
+
+
 def classificar_deteccao(cinza, geo, pontos, p, mascara_carro=None, detalhe=False, estrada=None):
     """
-    Tipo de uma linha do CLRNet desta imagem (pontos (u, v) em píxeis), ao longo do troço que o CLRNet
-    viu (entre x_ini e x_fim). Os pontos do CLRNet estão em cima da pintura: procura-se só até
-    deslocamento_deteccao_m para o lado. Com menos de min_comprimento_m de linha: None.
+    Tipo de uma linha do CLRNet desta imagem (pontos (u, v) em píxeis). O CLRNet tende a acabar a linha onde
+    acaba a pintura: com um traço comprido, a linha vista seria só esse traço, toda pintada ("contínua"). Por
+    isso olha-se também até extensao_m para lá de cada ponta (a reta dos últimos metros da linha), dentro de
+    x_ini a x_fim e da imagem: um traço tem asfalto sem pintura antes e depois. Os pontos do CLRNet estão em
+    cima da pintura: procura-se só até deslocamento_deteccao_m para o lado. Com menos de min_comprimento_m
+    de linha do CLRNet: None.
     """
     pts = np.asarray(pontos, float)
     x, y, ok = geo.pixel_para_chao(pts[:, 0], pts[:, 1])
@@ -81,11 +99,13 @@ def classificar_deteccao(cinza, geo, pontos, p, mascara_carro=None, detalhe=Fals
         return None, {"pontos": 0}
     ordem = np.argsort(x)
     x, y = x[ordem], y[ordem]
-    x_hi, x_lo = min(float(p["x_ini"]), float(x.max())), max(float(p["x_fim"]), float(x.min()))
-    if x_hi - x_lo < float(p["min_comprimento_m"]):
+    x_ini, x_fim = float(p["x_ini"]), float(p["x_fim"])
+    if min(x_ini, float(x.max())) - max(x_fim, float(x.min())) < float(p["min_comprimento_m"]):
         return None, {"pontos": 0}
+    ext = float(p.get("extensao_m", 0.0))
+    x_hi, x_lo = min(x_ini, float(x.max()) + ext), max(x_fim, float(x.min()) - ext)
     xs = np.arange(x_hi, x_lo - 1e-6, -float(p["passo_m"]))
-    return _classificar(cinza, geo, xs, np.interp(xs, x, y), p, float(p["deslocamento_deteccao_m"]),
+    return _classificar(cinza, geo, xs, _prolongar(x, y, xs), p, float(p["deslocamento_deteccao_m"]),
                         mascara_carro, detalhe, estrada)
 
 
@@ -136,18 +156,27 @@ def _classificar(cinza, geo, xs, ys, p, desl, mascara_carro=None, detalhe=False,
     trocos = np.split(seq, mudancas)
     passo = float(p["passo_m"])
     tracos = [len(t) * passo for t in trocos if t[0]]           # nas pontas, cortados: ficam mais curtos
+    # um troço sem pintura de pelo menos min_intervalo_m (também nas pontas): a linha tem uma interrupção
+    interrompida = any(len(t) * passo >= float(p["min_intervalo_m"]) for t in trocos if not t[0])
     if frac >= float(p["frac_continua"]):
-        # contínua: também um troço pintado mais comprido do que um traço (senão pode ser um traço só)
-        return ("continua" if tracos and max(tracos) >= float(p["min_continua_m"]) else None), info
+        # contínua: também um troço pintado mais comprido do que um traço (senão pode ser um traço só) e sem
+        # interrupções (um traço comprido, de 9 a 12 m nas autoestradas, enche quase toda a linha vista)
+        if tracos and max(tracos) >= float(p["min_continua_m"]):
+            return ("interrompida" if interrompida else "continua"), info
+        return None, info
     intervalos = [len(t) * passo for t in trocos[1:-1] if not t[0]]   # entre dois traços (não nas pontas)
     if frac <= float(p["frac_max_tracejada"]) and len(tracos) >= 2 and float(p["min_traco_m"]) <= max(tracos) \
             <= float(p["max_traco_m"]) and intervalos and max(intervalos) >= float(p["min_intervalo_m"]):
         return "tracejada", info
-    return None, info
+    # pintura com interrupções, mas sem o padrão de uma tracejada: não se sabe o tipo, mas não é contínua
+    return ("interrompida" if interrompida and tracos and max(tracos) >= float(p["min_traco_m"]) else None), info
 
 
 class TipoLinhas:
-    """O tipo da linha da própria faixa de cada lado: o mais frequente nas últimas validade_s."""
+    """O tipo da linha da própria faixa de cada lado nas últimas validade_s: contínua se pelo menos min_votos
+    imagens o disserem e nenhuma tiver visto um traço ou uma interrupção; tracejada se pelo menos min_votos
+    imagens o disserem e nenhuma a tiver visto contínua; senão, não se sabe ("pode mudar" errado é o erro
+    perigoso; "não pode" errado também engana)."""
 
     def __init__(self, p):
         self.p = p
@@ -159,12 +188,23 @@ class TipoLinhas:
         while d and (t_ns - d[0][0]) / 1e9 > float(self.p["validade_s"]):
             d.popleft()
 
+    def _validos(self, lado, t_ns):
+        return [(t, x) for t, x in self.votos.get(lado, ())
+                if 0 <= (t_ns - t) / 1e9 <= float(self.p["validade_s"]) and x]
+
     def tipo(self, lado, t_ns):
-        d = [x for t, x in self.votos.get(lado, ()) if 0 <= (t_ns - t) / 1e9 <= float(self.p["validade_s"]) and x]
-        if len(d) < int(self.p["min_votos"]):
-            return None
-        valores, n = np.unique(d, return_counts=True)
-        return str(valores[np.argmax(n)])
+        votos = [x for _, x in self._validos(lado, t_ns)]
+        n = int(self.p["min_votos"])
+        if "continua" in votos:
+            # contínua só se todas as imagens com tipo o disserem (uma interrupção ou um traço: não se sabe)
+            return "continua" if len(votos) >= n and set(votos) == {"continua"} else None
+        return "tracejada" if votos.count("tracejada") >= n else None
+
+    def idade(self, lado, t_ns):
+        """Segundos desde a última imagem em que se viu o tipo desse lado (None: nenhum)."""
+        tipo = self.tipo(lado, t_ns)
+        d = [t for t, x in self._validos(lado, t_ns) if x == tipo]
+        return round((t_ns - max(d)) / 1e9, 1) if tipo and d else None
 
     def limpar(self):
         self.votos = {}
