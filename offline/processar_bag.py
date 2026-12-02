@@ -594,6 +594,7 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     if com_interface:
         # Desenho (painel.py, o mesmo do visualizador do online e da reprodução dos registos):
         # estrada por baixo, linhas por cima, objetos por cima de tudo
+        cinza_limpa = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)     # sem desenhos: o tipo das linhas (decisao.py)
         painel.desenhar_deteccoes(frame, caixas, linhas_frame, mascara_estrada)
         limpa_cam[cam] = visual.espelhar(frame).copy()      # no ecrã, espelhada (como um retrovisor)
 
@@ -622,7 +623,8 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
                  if cam in grelha.montagem["camaras"] and calibracao.get(cam) is not None else None)
             if k is not None:
                 resultado = decisao_local.atualizar(cam, k, width, height, msg.log_time_ns,
-                                                    mascara_estrada if ativo["estrada"] else None, caixas, linhas_frame)
+                                                    mascara_estrada if ativo["estrada"] else None, caixas, linhas_frame,
+                                                    cinza_limpa)
                 painel.desenhar_alertas(ecra_cam[cam], resultado["colisao"]["objetos"], cam, msg.log_time_ns)
             for c in camaras:
                 if c not in ativas_online:                     # desligada no online: sem camada
