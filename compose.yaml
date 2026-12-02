@@ -88,6 +88,7 @@ services:
       USAR_GPU: ${USAR_GPU:-auto}
       CUDA_MEMORIA_REDUZIDA: ${CUDA_MEMORIA_REDUZIDA:-0}
       REPRODUCAO: ${REPRODUCAO:-}
+      GRAVAR_REPRODUCAO: ${GRAVAR_REPRODUCAO:-1}
       RELOGIO_NTP: ${RELOGIO_NTP:-}
       SERVIDOR_NTP: ${SERVIDOR_NTP:-}       # vazio: pt.pool.ntp.org e pool.ntp.org (relogio.py)
       PASTA_REGISTO: /data

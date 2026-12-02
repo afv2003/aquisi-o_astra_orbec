@@ -34,6 +34,7 @@ uso() {
     echo "  --taxa <x>          : velocidade (1 = tempo real, 0.5 = metade, 2 = o dobro)"
     echo "  --camara <N>        : reproduzir só uma das câmaras do bag"
     echo "  --trechos \"a-b,...\" : reproduzir só estas partes (s desde o início da sessão, ex. \"900-940\")"
+    echo "  --sem-gravar        : não gravar a reprodução (por omissão grava-se como ao vivo: vídeo, deteções, avisos)"
     echo "Antes: a imagem construída (docker compose build; README, secção 3.6)."
     echo "Ao vivo, a deteção corre sempre; o vídeo original (JPEG) e as deteções só são gravados nos trechos:"
     echo "  tecla R na janela, ou, sem janela, bash scripts/trecho.sh (noutro terminal)."
@@ -57,6 +58,7 @@ valor_env() {
 }
 
 export SEM_INTERFACE=0 SEM_CORRECAO=0 REGISTAR_TUDO=0 SEM_PROCESSAMENTO=0 REPRODUCAO="" TAXA=1 TRECHOS_REPRODUCAO=""
+export GRAVAR_REPRODUCAO=1
 RVIZ=0
 FOXGLOVE=0
 GRAVAR=0
@@ -77,6 +79,7 @@ while [ $# -gt 0 ]; do
         --bag) [ $# -ge 2 ] || uso; BAG_PEDIDO="$2"; shift ;;
         --taxa) [ $# -ge 2 ] || uso; TAXA="$2"; shift ;;
         --trechos) [ $# -ge 2 ] || uso; TRECHOS_REPRODUCAO="$2"; shift ;;
+        --sem-gravar) GRAVAR_REPRODUCAO=0 ;;
         --camara) [ $# -ge 2 ] || uso; CAMARA_BAG="$2"; shift ;;
         --percurso) [ $# -ge 2 ] || uso; PERCURSO="$2"; shift ;;
         -h|--help) uso ;;
@@ -131,7 +134,7 @@ if [ -n "$BAG_PEDIDO" ]; then
     # ------------------------------------------------------------ REPRODUÇÃO (sem câmaras)
     [ ${#camaras[@]} -eq 0 ] || { echo "Erro: com --bag não se indicam câmaras (use --camara <N> para escolher uma)."; exit 1; }
     [ "$SEM_PROCESSAMENTO" = "0" ] || { echo "Erro: --sem-processamento é só para o modo ao vivo."; exit 1; }
-    [ "$REGISTAR_TUDO" = "0" ] || echo "Aviso: --registar-tudo não se usa em reprodução (nada é gravado)."
+    [ "$REGISTAR_TUDO" = "0" ] || echo "Aviso: --registar-tudo não se usa em reprodução (gravam-se os trechos reproduzidos)."
     if [ ! -f "$BAG_PEDIDO" ]; then
         echo "Erro: o ficheiro '$BAG_PEDIDO' não existe (indique o .mcap; pode estar no disco externo)."
         exit 1
@@ -151,10 +154,16 @@ if [ -n "$BAG_PEDIDO" ]; then
     export SESSAO="g05_reproducao_$(basename "$BAG" .mcap)_$(date +%Y%m%d_%H%M%S)"
     servicos=(reprodutor percecao planeador)
     echo "Modo: REPRODUÇÃO de $BAG_PEDIDO (câmara(s) $CAMARAS_ATIVAS; velocidade x$TAXA${TRECHOS_REPRODUCAO:+; só $TRECHOS_REPRODUCAO s})"
-    echo "  a perceção, o planeador e o visualizador são os mesmos do ao vivo; nada é gravado"
+    echo "  a perceção, o planeador e o visualizador são os mesmos do ao vivo"
+    if [ "$GRAVAR_REPRODUCAO" = "1" ]; then
+        echo "  grava-se como ao vivo (vídeo original, deteções, avisos, grelha) em data/$SESSAO/"
+    else
+        echo "  nada é gravado (--sem-gravar): só o resumo"
+    fi
 else
     # ------------------------------------------------------------ AO VIVO (câmaras)
     [ -z "$TRECHOS_REPRODUCAO" ] || { echo "Erro: --trechos é só para a reprodução (--bag)."; exit 1; }
+    [ "$GRAVAR_REPRODUCAO" = "1" ] || { echo "Erro: --sem-gravar é só para a reprodução (--bag)."; exit 1; }
     [ ${#camaras[@]} -ge 1 ] && [ ${#camaras[@]} -le 2 ] || uso
     if [ ${#camaras[@]} -eq 2 ] && [ "${camaras[0]}" = "${camaras[1]}" ]; then
         echo "Erro: indicou a câmara ${camaras[0]} duas vezes."

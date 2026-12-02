@@ -79,7 +79,7 @@ Os bags não vão para o GitHub (`data/` está no `.gitignore`).
 
 *(por preencher: a marcação ainda não foi feita)*
 
-**Funcionamento ao longo do tempo:** figuras, GIF e métricas do online (tempo em cada estado de cada aviso, mensagens por segundo de cada tópico, deteções por segundo), com `python tools/figura_bag.py data/<sessão>` (3.13).
+**Funcionamento ao longo do tempo:** figuras, GIF e métricas (estado de cada aviso ao longo do tempo, imagens processadas por segundo, tempo e latência de cada imagem, mensagens por segundo de cada tópico), com `python tools/figura_bag.py <sessão do online ou ensaio do offline>`, e a comparação do online com o offline no mesmo pedaço, com `python tools/comparar_modos.py` (3.13).
 
 ### Limitações
 
@@ -153,7 +153,7 @@ flowchart LR
 |---|---|---|
 | **Entrada** | um bag já gravado | as câmaras (ao vivo) ou um bag (reprodução) |
 | **Imagens processadas** | **todas** (30 por segundo por câmara), ao ritmo que o PC conseguir | as que houver tempo de processar, como num sistema real (cada câmara é processada quando o modelo fica livre; 3.7) |
-| **O que se grava** | o registo das deteções nos trechos do online, ou nos pedidos com `--trechos` (`data/offline/`) | ao vivo: o vídeo em JPEG e as deteções, **só nos trechos** marcados (`data/`); em reprodução, nada (só o resumo) |
+| **O que se grava** | o registo das deteções nos trechos do online, ou nos pedidos com `--trechos` (`data/offline/`) | ao vivo: o vídeo em JPEG e as deteções, **só nos trechos** marcados (`data/`); em reprodução, o mesmo, nos trechos reproduzidos, com os números e os tempos da sessão original (`--sem-gravar`: só o resumo) |
 | **Interação** | pausa, ligar/desligar cada modelo e a correção, limiares, classes e trechos por opção | **R** trecho (gravação), **D** câmara da direita, **Espaço** pausa (reprodução), **Q** termina |
 | **Ecrã** | a janela do `processar_bag.py` | o visualizador (outro nó ROS, a partir dos tópicos) e, opcionalmente, o RViz |
 | **Resultados** | reprodução e exportação em `.mp4`, janela de resultados com Resumo e **Percurso no mapa** | tópicos ROS (para outros grupos e para a parte 2) e um resumo no fim, com filtro por trecho |
@@ -191,7 +191,7 @@ src/va_g05/                   pacote ROS 2 do G5 (package.xml, setup.py)
     test/                     testes (pytest): avisos e grelha com cenas sintéticas, modelos ONNX
 scripts/                      online.sh (arranque do online), trecho.sh, alternar_camara.sh
 offline/                      processar_bag.py, reproduzir_registo.py, juntar_registos.py, gui_resultados.py, ...
-tools/                        calibrar_astra.py, figura_bag.py, exportar_linhas.py
+tools/                        calibrar_astra.py, figura_bag.py, comparar_modos.py, exportar_linhas.py
 comparacao_linhas/            (só neste ramo) comparação CLRNet vs UFLDv2: COMPARACAO_LINHAS.md
 docs/                         layout.json (Lichtblick / Foxglove), img/ (figuras e GIF), referencia/ (marcação e métricas, 4.11)
 data/                         bags e gravações (não vão para o git)
@@ -229,7 +229,8 @@ data/                         bags e gravações (não vão para o git)
 | `offline/teclado.py` | teclas lidas no terminal, sem janela (`--sem-interface`) | offline |
 | `offline/anotar_referencia.py`, `offline/metricas_referencia.py`, `offline/referencia.py` | marcação à mão de uma referência e métricas de desempenho da deteção (4.11) | offline |
 | `tools/calibrar_astra.py` | calibração de cada câmara (secção 2) | preparação |
-| `tools/figura_bag.py` | figuras, GIF e métricas para o relatório, a partir de um bag do online (3.13) | relatório |
+| `tools/figura_bag.py` | figuras, GIF e métricas para o relatório, a partir de uma sessão do online ou de um ensaio do offline (3.13) | relatório |
+| `tools/comparar_modos.py` | comparação do online com o offline no mesmo pedaço (3.13) | relatório |
 | `tools/exportar_linhas.py` | só para gerar de novo o modelo das linhas (5.1.4) | — |
 | `requirements.txt` | bibliotecas Python (`venv` do offline e imagem do online) | ambos |
 
@@ -572,7 +573,8 @@ O bag só existe se houver um trecho com imagens. Começa no arranque da sessão
   * `stamp_ns`: o `header.stamp` da imagem, **que liga a deteção à imagem gravada** em `/camara<N>/image_raw/compressed`;
   * `corrigida`: se as coordenadas (caixas, linhas, contornos) são as da imagem corrigida ou as da original;
   * `estrada_contornos`, `estrada_buracos`: a área circulável (o que o visualizador desenha a verde). Não há `modelos_ativos` (correm sempre os três) e o trecho sabe-se por `/processamento/trechos`.
-* **`resumo_online.json`:** modo, câmaras, modelos, gravação, **relógio do PC**, **trechos** (tempos, imagens e períodos desligada de cada câmara), grelha, avisos e planeador (`decisao_local`: imagens em cada estado), o **resumo dos avisos** (`avisos`, por filtro `sessao`, `trechos`, `1`, `2`, ...: estados, alertas por nível e os alertas de nível 2 ou 3 com o instante, `resumo_avisos.py`, o mesmo do `ensaio.json`), e as estatísticas do resumo para **Ambas**, **5** e **8**, na sessão (`resumos`) e por filtro (`resumos_por_filtro`: `sessao`, `trechos`, `1`, `2`, ...).
+  * `tempos_ms` (`linhas`, `estrada`, `objetos`, `decisao`, `total`): o tempo de cada passo nesta imagem; `espera_ms`: da chegada da imagem até começar a ser processada (só se processa a mais recente de cada câmara); `latencia_ms`: da chegada até as deteções e os avisos serem publicados.
+* **`resumo_online.json`:** modo, câmaras, modelos, gravação, **relógio do PC**, **trechos** (tempos, imagens e períodos desligada de cada câmara), grelha, avisos e planeador (`decisao_local`: imagens em cada estado), o **desempenho** de cada câmara (`desempenho`: imagens recebidas e processadas, recebidas e processadas por segundo, fração processada, latência e espera em ms: média, mediana, p95 e máximo), o **resumo dos avisos** (`avisos`, por filtro `sessao`, `trechos`, `1`, `2`, ...: estados, alertas por nível e os alertas de nível 2 ou 3 com o instante, `resumo_avisos.py`, o mesmo do `ensaio.json`), e as estatísticas do resumo para **Ambas**, **5** e **8**, na sessão (`resumos`) e por filtro (`resumos_por_filtro`: `sessao`, `trechos`, `1`, `2`, ...).
 * `data/` não vai para o git.
 
 ### 3.10 Do online para o offline: usar a mesma gravação
@@ -599,11 +601,12 @@ bash scripts/online.sh --bag <bag.mcap> --taxa 0.5                            # 
 bash scripts/online.sh --bag <bag.mcap> --trechos "900-940"                    # só esta parte (s desde o início da sessão)
 bash scripts/online.sh --bag <bag.mcap> --camara 5                            # só uma das câmaras
 bash scripts/online.sh --bag <bag.mcap> -i                                    # sem janela
+bash scripts/online.sh --bag <bag.mcap> --sem-gravar                          # não grava (só o resumo)
 ```
 * **Coerente com o offline:** lê o bag com o `leitura_bag.py` (JPEG, sem índice, blocos estragados) e reproduz **trecho a trecho**, sem esperar entre trechos.
 * **Tempos do bag:** a grelha e os avisos funcionam como ao vivo, e os tempos são os do offline e da sessão original.
 * **Como ao vivo:** processa as imagens que houver tempo de processar, ao ritmo da gravação (ou de `--taxa`); para todas, use o offline.
-* **Nada é gravado** (**R** não faz nada); no fim do bag, termina e mostra o resumo, guardado em `data/g05_reproducao_<bag>_<data_hora>/resumo_online.json`.
+* **Grava como ao vivo** (3.9), em `data/g05_reproducao_<bag>_<data_hora>/`: o vídeo original (os mesmos JPEG do bag, sem recomprimir), as deteções, a grelha, os avisos e o planeador. Os trechos são os reproduzidos, **gravados sozinhos** (**R** não faz nada), com os **números e os tempos da sessão original**: a gravação de uma reprodução lê-se como a de uma sessão ao vivo com processamento (o `figura_bag.py`, a comparação com o offline, 3.13, e o próprio offline). Ocupa o mesmo que ao vivo (0,3 a 0,6 GB por minuto reproduzido); `--sem-gravar` grava só o resumo. No fim do bag, termina e mostra o resumo (`resumo_online.json`, na mesma pasta).
 * **Teclas:** **Espaço** pausa (`PAUSA` no painel), **D** câmara da direita, **Q** termina.
 * Antes de começar, mostra o bag, as câmaras e os trechos:
   ```text
@@ -665,7 +668,17 @@ O enunciado pede o portátil com a hora certa (NTP) para os bags serem comparáv
   python tools/figura_bag.py data/g05_camaras_<data_hora>                                # figuras em docs/img/
   python tools/figura_bag.py data/g05_camaras_<data_hora> --gif docs/img/demo.gif         # e um GIF
   ```
-  Gera `docs/img/<bag>_avisos.png` (o estado de cada aviso ao longo do tempo, com os trechos), `docs/img/<bag>_instantes.png` (o ecrã do online nos instantes mais graves, refeito com o `painel.py`) e, com `--gif`, o ecrã animado; escreve no terminal uma tabela Markdown (mensagens por segundo de cada tópico e % do tempo em cada estado de cada aviso). Adaptado do `tools/figura_bag.py` do modelo da aula 10. Opções: 6.1.
+  Gera `docs/img/<bag>_avisos.png` (o estado de cada aviso ao longo do tempo, com os trechos), `docs/img/<bag>_frequencia.png` (imagens processadas por segundo e o tempo de cada imagem ao longo do tempo, por câmara, e no online a latência), `docs/img/<bag>_instantes.png` (o ecrã do online nos instantes mais graves, refeito com o `painel.py`) e, com `--gif`, o ecrã animado; escreve no terminal tabelas Markdown (mensagens por segundo de cada tópico, imagens por segundo, tempo e latência de cada imagem, % do tempo em cada estado de cada aviso). Adaptado do `tools/figura_bag.py` do modelo da aula 10. Opções: 6.1.
+  * Lê uma sessão ao vivo com processamento, uma **reprodução gravada** (3.11) ou um **ensaio do offline** (4.7): nesse caso, os avisos, a grelha e as deteções vêm do registo e as imagens do bag original (o do `ensaio.json`, ou um com o mesmo nome em `data/`; `--video <bag>` para o indicar):
+    ```bash
+    python tools/figura_bag.py data/g05_reproducao_<bag>_<data_hora>
+    python tools/figura_bag.py data/offline/<bag>/<ensaio>
+    ```
+* **Online vs offline no mesmo pedaço** (`tools/comparar_modos.py`, no `venv`): uma reprodução gravada (ou uma sessão ao vivo) e um ensaio do offline do mesmo bag e do mesmo pedaço (por exemplo, os dois com `--trechos "900-940"`):
+  ```bash
+  python tools/comparar_modos.py data/g05_reproducao_<bag>_<data_hora> data/offline/<bag>/<ensaio> --saida docs/img
+  ```
+  Os dois correm o mesmo código nas mesmas imagens; o offline processa todas e o online só as que consegue em tempo real. Compara, por câmara: a frequência (imagens do vídeo e processadas no online, e a fração), o tempo de cada imagem e de cada modelo, a latência do online; nas imagens processadas pelos dois, se as deteções são iguais e se os avisos têm o mesmo estado; e, para cada alerta do offline, quando começa no online (atraso) ou se falta. Grava `comparacao_modos.md` / `.json` e `comparacao_modos_avisos.png` (o estado de cada aviso no offline e no online, lado a lado).
 
 ### 3.14 Problemas comuns
 * **`cannot open display`:** falta o `xhost +local:root` (3.5), ou use `-i`.
@@ -898,7 +911,7 @@ data/offline/<viagem>/camaras5e8_<data_hora>/     (duas câmaras; com uma: camar
     ensaio.json       bag de origem, câmaras, calibração de cada câmara, modelos e limiares, e a lista de trechos
     trecho_<N>.mp4    (só depois de exportar com o reproduzir_registo.py, 4.8)
 ```
-* **`deteccoes.mcap`**: um bag MCAP, como o do online, com uma mensagem por imagem em `/camara<N>/processamento/dados_deteccoes` (`std_msgs/msg/String`, com um JSON):
+* **`deteccoes.mcap`**: um bag MCAP, como o do online, com uma mensagem por imagem em `/camara<N>/processamento/dados_deteccoes` (`std_msgs/msg/String`, com um JSON) e, com a decisão local (sem `--sem-grelha`), **os mesmos tópicos do online para os avisos e a grelha** de cada imagem, com o instante da imagem: `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao` (JSON) e `/g05/grelha_local` (`nav_msgs/OccupancyGrid`). Assim, o `figura_bag.py` e o `comparar_modos.py` (3.13) leem o offline como o online. O planeador A\* não corre no offline (é o nó ROS comum).
 
   | Campo | Conteúdo | Também no online (3.9) |
   |---|---|---|
@@ -911,9 +924,10 @@ data/offline/<viagem>/camaras5e8_<data_hora>/     (duas câmaras; com uma: camar
   | `trecho` | número do trecho | não (o trecho sabe-se pelo tópico `/processamento/trechos`) |
   | `modelos_ativos` | que modelos correram nessa imagem | não (correm sempre os três) |
   | `estrada_contornos`, `estrada_buracos` | contorno da área circulável, para a voltar a desenhar | sim (o visualizador desenha-a) |
+  | `tempos_ms` | o tempo (ms) de cada passo nesta imagem: `linhas`, `estrada`, `objetos`, `decisao` e `total` (da imagem lida às deteções e aos avisos) | sim (e também `espera_ms` e `latencia_ms`) |
 
   Quem só lê os três primeiros campos não é afetado pelos outros. No offline, o instante de cada mensagem é o da imagem; no online, é o do processamento (o da imagem é o `stamp_ns`).
-* **`ensaio.json`**: tudo o que é preciso para refazer os vídeos (bag, câmaras com os tópicos, a calibração e o tamanho da imagem, modelos e limiares, tempos médios, e cada trecho com início, fim e imagens por câmara e o **resumo dos avisos** (`avisos`: imagens em cada estado de cada aviso, alertas por nível e os alertas de nível 2 ou 3 com o instante em s desde o início do bag; `resumo_avisos.py`, mostrado na tab Resumo, 4.10.1). É atualizado ao fim de cada trecho, por isso não se perde se o programa parar. Os avisos correm também sem janela (`-i`); `--sem-grelha` desliga-os.
+* **`ensaio.json`**: tudo o que é preciso para refazer os vídeos (bag, câmaras com os tópicos, a calibração e o tamanho da imagem, modelos e limiares, tempos médios (`processamento`: os de cada passo, `total` e `ciclo`, este com o desenho e a espera da janela; `imagens_por_segundo` pelo `total`, o que o processamento consegue, e `imagens_por_segundo_real` pelo `ciclo`, o ritmo a que andou), e cada trecho com início, fim e imagens por câmara e o **resumo dos avisos** (`avisos`: imagens em cada estado de cada aviso, alertas por nível e os alertas de nível 2 ou 3 com o instante em s desde o início do bag; `resumo_avisos.py`, mostrado na tab Resumo, 4.10.1). É atualizado ao fim de cada trecho, por isso não se perde se o programa parar. Os avisos correm também sem janela (`-i`); `--sem-grelha` desliga-os.
 * **Tamanho:** ~3 KB por imagem (~300 MB por hora de vídeo de uma câmara, com os três modelos). `data/` não vai para o git.
 
 ### 4.8 Rever ou exportar um trecho (`reproduzir_registo.py`)
@@ -1563,6 +1577,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | | `--taxa X` | em reprodução: velocidade (1 = tempo real) |
 | | `--trechos "a-b,..."` | em reprodução: só estas partes do bag (s desde o início da sessão, como no `processar_bag.py --trechos`) |
 | | `--camara N` | em reprodução: só essa câmara do bag |
+| | `--sem-gravar` | em reprodução: não grava (só o resumo); por omissão grava como ao vivo (3.11) |
 | | `-h` / `--help` | ajuda |
 | | `USAR_GPU=0` (antes do comando) | força CPU num PC com GPU |
 | | `DEVS_VIDEO="/dev/videoA /dev/videoB"` (antes do comando) | outros dispositivos (por omissão `/dev/video2 /dev/video4`) |
@@ -1573,7 +1588,8 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | `docker compose run --rm --no-deps visualizador resumo_online /data/<sessão>` (3.8) | — | abre o resumo de uma sessão (no `venv`: `python offline/resumo_online.py data/<sessão>`) |
 | `docker compose --profile sensor [--profile visualizador] up` (3.6) | `--profile gravar`, `foxglove`, `rviz` | os serviços diretamente (câmaras e `/dev/video` do `.env`) |
 | `docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src` (1.7) | — | os testes (o mesmo do CI) |
-| `python tools/figura_bag.py <sessão ou .mcap>` (3.13, `venv`) | `--gif <ficheiro>`, `--instantes N`, `--saida <pasta>`, `--largura-gif`, `--fps-gif` | figuras, GIF e métricas dos avisos, para o relatório |
+| `python tools/figura_bag.py <sessão, .mcap ou ensaio>` (3.13, `venv`) | `--gif <ficheiro>`, `--instantes N`, `--saida <pasta>`, `--largura-gif`, `--fps-gif`, `--video <bag>` | figuras, GIF e métricas dos avisos e da frequência, para o relatório |
+| `python tools/comparar_modos.py <sessão do online> <ensaio do offline>` (3.13, `venv`) | `--saida <pasta>` | online vs offline no mesmo pedaço: frequência, latência, deteções e avisos |
 
 **Ficheiro `.env`** (lido pelo `docker compose` e pelo `scripts/online.sh`): `GRUPO` (`g05`), `ROS_DOMAIN_ID` (42), `ONNX_PKG` (`onnxruntime`; GPU: 3.3), `CAMARAS` (`5 8`), `DEV_CAMARA5` / `DEV_CAMARA8` (`/dev/video2`, `/dev/video4`; só para o `docker compose` sem o script), `DADOS` (`./data`; o disco externo, 1.6) e `BAG` (para o `--profile reproduzir` sem o script).
 
@@ -1613,7 +1629,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | | **Z**, **V**, **I**, **Q** | desfazer, ver/esconder a marcação, ignorar a imagem, sair |
 | **Janela de resultados** (`gui_resultados.py`, Percurso) | **Enter** (nas coordenadas) | o mesmo que **Ir** |
 | | rato: clique / arrastar / roda / botão direito | ponto (ou referência) / mover / aproximar / ponto de curva |
-| **Online: visualizador** (`visualizador.py`) | **R** | começa / termina um trecho (gravação do vídeo e das deteções; não faz nada em reprodução) |
+| **Online: visualizador** (`visualizador.py`) | **R** | começa / termina um trecho (gravação do vídeo e das deteções; não faz nada em reprodução, onde os trechos são os reproduzidos) |
 | | **D** | desliga / volta a ligar a câmara da direita (e a gravação do vídeo dela) |
 | | **Espaço** | em reprodução: pausa / retoma |
 | | **Q** / **Esc** (ou fechar a janela) | termina (e abre o resumo) |
@@ -1627,7 +1643,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | `src/va_g05/modelos/` | `objetos.onnx`, `linhas.onnx` + `linhas.json`, `estrada.onnx` | já incluídos (secção 5) | sim |
 | `calibracoes/camara<N>_<data_hora>/` | calibração, relatório e fotos | `tools/calibrar_astra.py` | — |
 | `data/g05_camaras_<data_hora>[_<percurso>]/` | bag do vídeo original (JPEG) + deteções, só nos trechos, e `resumo_online.json` (online); no PC do offline, a cópia (4.2) | `scripts/online.sh` | não |
-| `data/g05_reproducao_<bag>_<data_hora>/` | `resumo_online.json` de uma reprodução no Docker (3.11) | `scripts/online.sh --bag` | não |
+| `data/g05_reproducao_<bag>_<data_hora>/` | uma reprodução no Docker (3.11): o bag gravado (vídeo e deteções dos trechos reproduzidos) e o `resumo_online.json` | `scripts/online.sh --bag` | não |
 | `data/g05_resultados_<data_hora>/` | `ros2 bag record` dos resultados (3.13) | `scripts/online.sh --gravar` (perfil `gravar`) | não |
 | `data/offline/<viagem ou sessão online>/<ensaio>/` | registo das deteções (`deteccoes.mcap`, `ensaio.json`, vídeos `.mp4`, trajetos e referências do percurso) | `offline/processar_bag.py`, `juntar_registos.py`, `reproduzir_registo.py`, `gui_resultados.py` | não |
 | `docs/img/` | figuras e GIF para o README, o relatório e a apresentação | `tools/figura_bag.py`, `offline/metricas_referencia.py --figuras` | sim (as que forem usadas) |

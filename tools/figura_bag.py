@@ -8,20 +8,30 @@ grelha de um LiDAR, os avisos das câmaras laterais.
     python tools/figura_bag.py data/g05_camaras_<data_hora>
     python tools/figura_bag.py data/g05_camaras_<data_hora> --gif docs/img/demo.gif
     python tools/figura_bag.py data/g05_camaras_<data_hora> --instantes 4 --saida docs/img
+    python tools/figura_bag.py data/g05_reproducao_<bag>_<data_hora>            uma reprodução no Docker
+    python tools/figura_bag.py data/offline/<bag>/<ensaio>                        um ensaio do offline
 
-Gera, em --saida (por omissão docs/img/), com o nome do bag:
+Lê uma sessão do online com processamento (ao vivo ou reprodução: o bag tem as imagens, as deteções e
+os avisos) ou um ensaio do offline (processar_bag.py: as deteções, os avisos e a grelha estão no
+registo, nos mesmos tópicos do online, e as imagens no bag original, procurado em data/ se o caminho
+do ensaio.json não existir; --video para o indicar).
+
+Gera, em --saida (por omissão docs/img/), com o nome do bag (ou do ensaio):
   <bag>_avisos.png      estado de cada aviso ao longo do tempo (mudança de faixa e saída de faixa por
                         lado, colisão e planeador A*), com os trechos gravados
+  <bag>_frequencia.png  imagens processadas por segundo e tempo de cada imagem ao longo do tempo, por
+                        câmara (e, no online, a latência: da chegada da imagem à publicação dos avisos)
   <bag>_instantes.png   o ecrã do online (câmaras com as deteções, vista de cima e coluna dos avisos) em
                         alguns instantes, escolhidos pelos avisos mais graves
   --gif <ficheiro>      o mesmo ecrã animado, ao longo dos trechos
-e escreve no terminal uma tabela (Markdown) de métricas para o README: imagens e deteções por segundo,
-frequência dos tópicos e percentagem do tempo em cada estado de cada aviso.
+e escreve no terminal tabelas (Markdown) de métricas para o README: frequência dos tópicos, imagens
+processadas por segundo, tempo e latência de cada imagem e percentagem do tempo em cada estado de cada aviso.
 
 O ecrã é refeito com o painel.py a partir do que ficou gravado (imagens em JPEG, deteções, grelha e
 avisos), exatamente como o visualizador do online o mostrou (com o src/va_g05/config/, encontrado sozinho).
 """
 import argparse
+import heapq
 import json
 import sys
 from collections import defaultdict
@@ -51,15 +61,82 @@ COR_ESTADO = {"LIVRE": "#22C55E", "OK": "#22C55E", "OCUPADA": "#EF4444", "PERIGO
               "SEM_LINHA": "#9CA3AF", "DESVIO": "#F97316", "BLOQUEADO": "#EF4444"}
 
 
-def ler(bag, grupo):
-    """Lê do bag os avisos, o planeador, os trechos e o número de mensagens de cada tópico."""
+class Fonte:
+    """
+    De onde vêm as mensagens: uma sessão do online (um bag com tudo) ou um ensaio do offline (deteções,
+    avisos e grelha no deteccoes.mcap do registo; as imagens no bag original, só nos trechos do ensaio).
+    """
+
+    def __init__(self, caminho, video=None):
+        p = Path(caminho)
+        pasta = p if p.is_dir() else p.parent
+        self.ensaio = registo.ler_ensaio(pasta) if (pasta / "ensaio.json").exists() else None
+        if self.ensaio is None:                   # online (ao vivo ou reprodução)
+            bag = next(iter(sorted(p.glob("*.mcap"))), None) if p.is_dir() else p
+            if bag is None:
+                raise SystemExit(f"Erro: '{caminho}' não tem nenhum .mcap.")
+            erro = leitura_bag.verificar_mcap(bag)
+            if erro:
+                raise SystemExit(f"Erro: {erro}")
+            self.tipo, self.nome, self.registo, self.video = "online", bag.stem, bag, bag
+            self.inicio_ns = leitura_bag.intervalo_do_bag(bag)[0]
+            self.cams = leitura_bag.camaras_no_bag(leitura_bag.topicos_do_bag(bag))
+            self.trechos = None                   # lidos de /processamento/trechos
+            self.intervalos = None
+            return
+        self.tipo = "offline"
+        self.registo = pasta / self.ensaio.get("ficheiro_deteccoes", "deteccoes.mcap")
+        info = self.ensaio.get("bag") or {}
+        self.nome = f"{Path(info.get('nome') or 'bag').stem}_offline_{pasta.name}"
+        self.video = Path(video) if video else encontrar_bag(info)
+        if self.video is None:
+            print(f"Aviso: o bag original ({info.get('nome')}) não foi encontrado (nem em data/); sem os ecrãs "
+                  "(use --video <bag>).")
+        self.inicio_ns = info.get("inicio_ns")
+        self.cams = {str(c["camara"]): c.get("topico_imagem") for c in registo.camaras_do_ensaio(self.ensaio)
+                     if c.get("topico_imagem")}
+        ts = self.ensaio.get("trechos") or []
+        self.inicio_ns = self.inicio_ns or min((t["inicio_ns"] for t in ts), default=0)
+        self.trechos = [(t["n"], (t["inicio_ns"] - self.inicio_ns) / 1e9, (t["fim_ns"] - self.inicio_ns) / 1e9)
+                        for t in ts]
+        self.intervalos = [(t["inicio_ns"], t["fim_ns"]) for t in ts]
+
+    def mensagens(self, topicos):
+        """As mensagens destes tópicos, por ordem do instante (as imagens antes das deteções da mesma)."""
+        if self.tipo == "online":
+            yield from leitura_bag.ler_mensagens(self.registo, topicos, leitura_bag.bag_tem_indice(self.registo))
+            return
+        imagens = [t for t in topicos if t in set(self.cams.values())]
+        outros = [t for t in topicos if t not in imagens]
+        fontes = []
+        if imagens and self.video is not None:
+            indice = leitura_bag.bag_tem_indice(self.video)
+            fontes.append((m for a, b in self.intervalos
+                           for m in leitura_bag.ler_mensagens(self.video, imagens, indice, a, b)))
+        if outros:
+            fontes.append(leitura_bag.ler_mensagens(self.registo, outros, leitura_bag.bag_tem_indice(self.registo)))
+        yield from heapq.merge(*fontes, key=lambda m: m.log_time_ns)
+
+
+def encontrar_bag(info):
+    """O bag original de um ensaio: o caminho do ensaio.json, ou um com o mesmo nome em data/."""
+    f = info.get("ficheiro")
+    if f and Path(f).exists():
+        return Path(f)
+    nome = info.get("nome") or (Path(f).name if f else None)
+    if not nome:
+        return None
+    return next(iter(sorted(caminhos.DADOS.rglob(Path(nome.replace("\\", "/")).name))), None)
+
+
+def ler(fonte, grupo):
+    """Lê os avisos, o planeador e os trechos (do bag do online ou do registo do offline)."""
     t = {"faixa": f"/{grupo}/aviso_faixa", "saida": f"/{grupo}/aviso_saida_faixa",
          "colisao": f"/{grupo}/aviso_colisao", "planeador": f"/{grupo}/estado", "trechos": "/processamento/trechos"}
-    indice = leitura_bag.bag_tem_indice(bag)
-    inicio, _ = leitura_bag.intervalo_do_bag(bag)
+    inicio = fonte.inicio_ns
     series = defaultdict(list)      # nome -> [(t_s, estado)]
-    trechos, abertos = [], {}
-    for m in leitura_bag.ler_mensagens(bag, list(t.values()), indice):
+    trechos, abertos = list(fonte.trechos or []), {}
+    for m in fonte.mensagens(list(t.values())):
         inicio = inicio or m.log_time_ns
         ts = (m.log_time_ns - inicio) / 1e9
         if m.channel.topic == t["planeador"]:
@@ -82,6 +159,73 @@ def ler(bag, grupo):
                 if lado in d:
                     series[f"{nome} ({lado[:3]}.)"].append((ts, d[lado]["estado"]))
     return series, trechos, inicio or 0
+
+
+def ler_tempos(fonte):
+    """Por câmara: [(t_s, tempo total ms, latência ms ou None)] de cada imagem processada (deteções)."""
+    res = defaultdict(list)
+    topicos = [registo.topico_deteccoes(c) for c in fonte.cams]
+    for m in fonte.mensagens(topicos):
+        try:
+            d = json.loads(m.ros_msg.data)
+        except ValueError:
+            continue
+        tm = d.get("tempos_ms") or {}
+        res[registo.camara_do_topico(m.channel.topic)].append(
+            ((m.log_time_ns - fonte.inicio_ns) / 1e9, tm.get("total"), d.get("latencia_ms")))
+    return res
+
+
+def figura_tempos(tempos, trechos, destino, titulo, tipo):
+    """Imagens processadas por segundo (janelas de 1 s) e tempo / latência de cada imagem, por câmara."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    if not any(v for v in tempos.values()):
+        print("Sem deteções com tempos (gravado antes desta versão?): sem a figura da frequência.")
+        return
+    cores = {"5": "#2563EB", "8": "#DC2626"}
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(12, 5.6), sharex=True)
+    for _, a, b in trechos:
+        for ax in (a1, a2):
+            ax.axvspan(a, b, color="#F3F4F6", zorder=0)
+    for c, v in sorted(tempos.items()):
+        t = np.array([x[0] for x in v])
+        if not len(t):
+            continue
+        bordas = np.arange(np.floor(t.min()), np.ceil(t.max()) + 1, 1.0)
+        n, _ = np.histogram(t, bordas)
+        dentro = n > 0                                     # sem os segundos entre trechos
+        a1.plot(bordas[:-1][dentro] + 0.5, n[dentro], ".-", ms=3, lw=1, color=cores.get(c), label=f"câmara {c}")
+        tot = np.array([x[1] if x[1] is not None else np.nan for x in v], dtype=float)
+        a2.plot(t, tot, ".", ms=2, color=cores.get(c), alpha=0.6, label=f"câmara {c}: tempo de processamento")
+        lat = np.array([x[2] if x[2] is not None else np.nan for x in v], dtype=float)
+        if np.isfinite(lat).any():
+            a2.plot(t, lat, "x", ms=2.5, color=cores.get(c), alpha=0.5, label=f"câmara {c}: latência")
+    a1.set_ylabel("imagens processadas\npor segundo")
+    a1.legend(fontsize=8, ncol=2, frameon=False)
+    a1.set_title(titulo)
+    a2.set_ylabel("ms por imagem")
+    a2.set_xlabel("tempo desde o início da sessão (s)" + ("; o offline processa todas as imagens, por isso a "
+                                                          "frequência é a da gravação" if tipo == "offline" else ""))
+    a2.legend(fontsize=8, ncol=2, frameon=False)
+    fig.tight_layout()
+    fig.savefig(destino, dpi=130)
+    plt.close(fig)
+    print(f"Figura: {destino}")
+
+
+def tabela_tempos(tempos, trechos):
+    dur = sum(b - a for _, a, b in trechos) or None
+    print("\n| Câmara | Imagens processadas | Por segundo (nos trechos) | Tempo por imagem: média / mediana / p95 (ms) "
+          "| Latência: média / p95 (ms) |\n|---|---|---|---|---|")
+    for c, v in sorted(tempos.items()):
+        tot = np.array([x[1] for x in v if x[1] is not None], dtype=float)
+        lat = np.array([x[2] for x in v if x[2] is not None], dtype=float)
+        f = f"{len(v) / dur:.1f}" if dur else "—"
+        tt = (f"{tot.mean():.0f} / {np.median(tot):.0f} / {np.percentile(tot, 95):.0f}" if len(tot) else "—")
+        ll = f"{lat.mean():.0f} / {np.percentile(lat, 95):.0f}" if len(lat) else "—"
+        print(f"| {c} | {len(v)} | {f} | {tt} | {ll} |")
 
 
 def figura_avisos(series, trechos, destino, titulo):
@@ -122,7 +266,7 @@ def figura_avisos(series, trechos, destino, titulo):
 class Ecra:
     """Refaz o ecrã do visualizador do online a partir das mensagens gravadas."""
 
-    def __init__(self, bag, grupo, camaras):
+    def __init__(self, bag, grupo, camaras, origem="online (gravado)"):
         self.montagem = geometria.carregar_montagem()
         self.grelha = grelha_local.GrelhaLocal(self.montagem) if self.montagem else None
         self.p_faixa = aviso_faixa.parametros(self.montagem)
@@ -136,6 +280,7 @@ class Ecra:
         self.g = self.faixa = self.saida = self.colisao = self.planeador = None
         self.objetos = {}
         self.t0 = None
+        self.origem = origem
 
     def mensagem(self, m, topico_cam, grupo):
         """Junta uma mensagem; devolve True quando uma câmara foi redesenhada."""
@@ -180,7 +325,7 @@ class Ecra:
             caixas, linhas, mascara = painel.deteccoes_de_json(d, w, h)
             valores = painel.valores(caixas, linhas, d.get("estrada_percentagem", 0.0))
             info = {"tempo": (d["stamp_ns"] - self.t0) / 1e9, "total": 0,
-                    "subtitulo": f"Câmara {c}  ·  online (gravado)  ·  " + ("corrigida" if corrigida else "original"),
+                    "subtitulo": f"Câmara {c}  ·  {self.origem}  ·  " + ("corrigida" if corrigida else "original"),
                     "cor_subtitulo": "#9CA3AF",
                     "modelos": [(k, painel.NOME_MODELO[k], valores[k], None, True, True) for k in painel.MODELOS],
                     "rodape": "refeito do bag (tools/figura_bag.py)"}
@@ -216,16 +361,16 @@ def gravidade(e):
     return p
 
 
-def ecras(bag, grupo, instantes, gif, largura_gif, fps_gif):
-    topicos = leitura_bag.topicos_do_bag(bag)
-    cams = leitura_bag.camaras_no_bag(topicos)
+def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif):
+    cams = fonte.cams
     camaras = visual.ordenar_camaras(cams)
     topico_cam = {t: c for c, t in cams.items()}
-    e = Ecra(bag, grupo, camaras)
+    e = Ecra(fonte.video, grupo, camaras, "online (gravado)" if fonte.tipo == "online" else "offline (registo)")
+    e.t0 = fonte.inicio_ns
     lidos = list(topico_cam) + [registo.topico_deteccoes(c) for c in camaras] + [
         f"/{grupo}/{n}" for n in ("grelha_local", "aviso_faixa", "aviso_saida_faixa", "aviso_colisao", "estado")]
     candidatos, quadros, t_gif = [], [], None
-    for m in leitura_bag.ler_mensagens(bag, lidos, leitura_bag.bag_tem_indice(bag)):
+    for m in fonte.mensagens(lidos):
         if not e.mensagem(m, topico_cam, grupo):
             continue
         img = e.imagem()
@@ -280,8 +425,11 @@ def guardar_gif(quadros, destino, fps):
 def metricas(bag, series, trechos):
     """Tabela Markdown para o README: frequência dos tópicos (nos trechos) e % do tempo em cada estado."""
     from mcap.reader import make_reader
-    with open(bag, "rb") as f:
-        s = make_reader(f).get_summary()
+    try:
+        with open(bag, "rb") as f:
+            s = make_reader(f).get_summary()
+    except Exception:
+        s = None
     dur = sum(b - a for _, a, b in trechos) or None
     print("\n| Tópico | Mensagens | Por segundo (nos trechos) |\n|---|---|---|")
     if s:
@@ -301,7 +449,10 @@ def metricas(bag, series, trechos):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("bag", help="pasta da sessão do online (data/g05_camaras_<data_hora>) ou o .mcap")
+    ap.add_argument("bag", help="pasta da sessão do online (data/g05_camaras_<data_hora> ou "
+                                "data/g05_reproducao_<bag>_<data_hora>), o .mcap, ou a pasta de um ensaio do offline")
+    ap.add_argument("--video", default=None, help="ensaio do offline: o bag original (as imagens), se não for "
+                                                  "encontrado sozinho")
     ap.add_argument("--grupo", default="g05")
     ap.add_argument("--saida", default="docs/img", help="pasta das figuras (docs/img)")
     ap.add_argument("--instantes", type=int, default=3, help="número de instantes na figura dos ecrãs (3)")
@@ -309,25 +460,23 @@ def main():
     ap.add_argument("--largura-gif", type=int, default=960, help="largura do GIF em píxeis (960)")
     ap.add_argument("--fps-gif", type=float, default=4.0, help="imagens por segundo no GIF (4)")
     a = ap.parse_args()
-    bag = Path(a.bag)
-    if bag.is_dir():
-        bag = next(iter(sorted(bag.glob("*.mcap"))), None)
-        if bag is None:
-            raise SystemExit(f"Erro: '{a.bag}' não tem nenhum .mcap.")
-    erro = leitura_bag.verificar_mcap(bag)
-    if erro:
-        raise SystemExit(f"Erro: {erro}")
+    fonte = Fonte(a.bag, a.video)
     saida = Path(a.saida)
     saida.mkdir(parents=True, exist_ok=True)
-    nome = bag.stem
-    series, trechos, _ = ler(bag, a.grupo)
+    nome = fonte.nome
+    series, trechos, _ = ler(fonte, a.grupo)
     figura_avisos(series, trechos, saida / f"{nome}_avisos.png", f"Avisos ao longo do tempo: {nome}")
-    escolhidos, quadros = ecras(bag, a.grupo, a.instantes, a.gif, a.largura_gif, a.fps_gif)
-    guardar_instantes(escolhidos, saida / f"{nome}_instantes.png")
-    if a.gif:
-        Path(a.gif).parent.mkdir(parents=True, exist_ok=True)
-        guardar_gif(quadros, a.gif, a.fps_gif)
-    metricas(bag, series, trechos)
+    tempos = ler_tempos(fonte)
+    figura_tempos(tempos, trechos, saida / f"{nome}_frequencia.png", f"Frequência e tempo de cada imagem: {nome}",
+                  fonte.tipo)
+    if fonte.video is not None:
+        escolhidos, quadros = ecras(fonte, a.grupo, a.instantes, a.gif, a.largura_gif, a.fps_gif)
+        guardar_instantes(escolhidos, saida / f"{nome}_instantes.png")
+        if a.gif:
+            Path(a.gif).parent.mkdir(parents=True, exist_ok=True)
+            guardar_gif(quadros, a.gif, a.fps_gif)
+    metricas(fonte.registo, series, trechos)
+    tabela_tempos(tempos, trechos)
 
 
 if __name__ == "__main__":

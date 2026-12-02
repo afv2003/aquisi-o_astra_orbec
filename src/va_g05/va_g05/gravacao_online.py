@@ -39,6 +39,9 @@ que o "ros2 bag record" gravava (mesmos tópicos, tipos e formato), mas só com 
   Todas as imagens gravadas de um trecho ficam entre o "inicio" e o "fim" desse trecho (o
   processar_bag.py usa-os para refazer os mesmos trechos).
 * A escrita no disco é feita numa thread à parte, para não atrasar a deteção nem a receção das imagens.
+* Em reprodução de um bag (reprodutor.py) grava-se o mesmo, com o tempo do bag (relogio_ns) e os trechos
+  reproduzidos (com os números e os instantes da sessão original): a gravação de uma reprodução é igual à
+  de uma sessão ao vivo com processamento.
 """
 import json
 import queue
@@ -215,6 +218,37 @@ def comprimir_imagem(dados_imagem, qualidade=QUALIDADE_JPEG):
     return cdr_imagem_comprimida(img.sec, img.nanosec, img.frame_id, FORMATO_JPEG, jpeg.tobytes())
 
 
+class _EscritorCDR(_Escritor):
+    """Escrita CDR com os tipos que a grelha usa (float32, float64, int8[])."""
+
+    def f32(self, v):
+        self._alinhar(4)
+        self.b += struct.pack("<f", v)
+
+    def f64(self, v):
+        self._alinhar(8)
+        self.b += struct.pack("<d", v)
+
+
+def cdr_grelha(stamp_ns, frame_id, resolucao, largura, altura, x0, y0, dados_int8):
+    """nav_msgs/OccupancyGrid serializada (CDR little endian), sem o ROS (para o registo do offline):
+    a mesma mensagem que o online publica em /<grupo>/grelha_local."""
+    sec, nanosec = divmod(int(stamp_ns), 1_000_000_000)
+    e = _EscritorCDR()
+    e.u32(sec, "<i")
+    e.u32(nanosec)
+    e.texto(frame_id)
+    e.u32(sec, "<i")                  # info.map_load_time
+    e.u32(nanosec)
+    e.f32(float(resolucao))
+    e.u32(int(largura))
+    e.u32(int(altura))
+    for v in (x0, y0, 0.0, 0.0, 0.0, 0.0, 1.0):    # origin: position (x, y, z), orientation (x, y, z, w)
+        e.f64(float(v))
+    e.bytes_(bytes(dados_int8))
+    return bytes(e.b)
+
+
 def cdr_string(texto):
     """std_msgs/String serializada (CDR little endian)."""
     b = texto.encode("utf-8") + b"\x00"
@@ -222,9 +256,11 @@ def cdr_string(texto):
 
 
 class GravadorTrechos:
-    def __init__(self, caminho, camaras, extra=None, relogio=None):
+    def __init__(self, caminho, camaras, extra=None, relogio=None, relogio_ns=None, inicio_ns=None):
         """extra: {chave: (tópico, tipo, definição)} de outras mensagens a gravar (grelha, TF);
-        relogio: estado do relógio do PC (relogio.py), gravado no evento "sessao_inicio"."""
+        relogio: estado do relógio do PC (relogio.py), gravado no evento "sessao_inicio";
+        relogio_ns: função que dá o instante atual em ns (por omissão o relógio do PC; em reprodução, o
+        tempo do bag); inicio_ns: início da sessão (por omissão agora; em reprodução, o do bag original)."""
         from mcap.writer import CompressionType, Writer
         self.caminho = Path(caminho)
         self.caminho.parent.mkdir(parents=True, exist_ok=True)
@@ -252,7 +288,8 @@ class GravadorTrechos:
         self._fio.start()
         self.erro = None
 
-        self.inicio_ns = time.time_ns()
+        self.agora_ns = relogio_ns or time.time_ns
+        self.inicio_ns = int(inicio_ns) if inicio_ns is not None else self.agora_ns()
         self.trechos = []                 # trechos já terminados (dicionários, como no ensaio.json)
         self.trecho = None                # trecho em curso
         self.ativas = set(self.camaras)   # câmaras com deteção ligada (só essas são gravadas)
@@ -341,6 +378,15 @@ class GravadorTrechos:
         self._fila.put((self._canal[("det", cam)], int(stamp_ns), cdr_string(texto_json)))
         return n
 
+    def n_trecho_da_imagem(self, cam, stamp_ns):
+        """O trecho em que as deteções desta imagem vão ficar gravadas (None se não vão ser gravadas)."""
+        cam = str(cam)
+        with self._lock:
+            tr = self.trecho
+            if tr is None or cam not in self.ativas or tr["inicio_ns"] is None or stamp_ns < tr["inicio_ns"]:
+                return None
+            return tr["n"]
+
     def mensagem(self, chave, dados, t_ns, sempre=False):
         """Outra mensagem já serializada (grelha, TF): gravada dentro de um trecho (ou sempre)."""
         if chave not in self._canal or (not sempre and self.trecho is None):
@@ -349,7 +395,7 @@ class GravadorTrechos:
 
     def estado(self, ativas, texto_json):
         """Mudança das câmaras ligadas (tecla D): grava o estado e acerta os intervalos do trecho."""
-        agora = time.time_ns()
+        agora = self.agora_ns()
         with self._lock:
             novas = {str(c) for c in ativas}
             if self.trecho is not None:
@@ -369,13 +415,18 @@ class GravadorTrechos:
     def n_trecho(self):
         return self.trecho["n"] if self.trecho else None
 
-    def iniciar_trecho(self):
+    def iniciar_trecho(self, n=None, t_ns=None):
+        """Começa um trecho. Ao vivo: o número seguinte, a começar 0,5 s antes do pedido. Em reprodução:
+        n e t_ns são o número e o início do trecho reproduzido (os da sessão original)."""
         with self._lock:
             if self.trecho is not None:
                 return self.trecho["n"]
-            agora = time.time_ns()
-            t_ev = max(agora - MARGEM_INICIO_NS, self._ultimo_fim + 1, self.inicio_ns + 1)
-            n = len(self.trechos) + 1
+            agora = self.agora_ns()
+            if t_ns is None:
+                t_ev = max(agora - MARGEM_INICIO_NS, self._ultimo_fim + 1, self.inicio_ns + 1)
+            else:
+                t_ev = max(int(t_ns), self._ultimo_fim + 1)
+            n = n if n is not None else len(self.trechos) + 1
             self.trecho = {"n": n, "pedido_ns": agora, "evento_inicio_ns": t_ev,
                            "inicio_ns": None, "fim_ns": None,
                            "imagens_por_camara": {c: 0 for c in self.camaras},
@@ -385,13 +436,14 @@ class GravadorTrechos:
         self._evento({"evento": "inicio", "trecho": n, "stamp_ns": t_ev}, t_ev)
         return n
 
-    def terminar_trecho(self):
-        """Fecha o trecho em curso; devolve-o (com "imagens" = 0 se não chegou nenhuma imagem)."""
+    def terminar_trecho(self, t_ns=None):
+        """Fecha o trecho em curso; devolve-o (com "imagens" = 0 se não chegou nenhuma imagem).
+        t_ns: o fim (em reprodução, o do trecho reproduzido); por omissão agora."""
         with self._lock:
             tr, self.trecho = self.trecho, None
             if tr is None:
                 return None
-            agora = time.time_ns()
+            agora = self.agora_ns() if t_ns is None else int(t_ns)
             t_ev = max(agora, tr["fim_ns"] or 0) + 1
             for c in self.camaras:
                 for intervalo in tr["intervalos_por_camara"][c]:
@@ -411,12 +463,12 @@ class GravadorTrechos:
         self.trechos.append(tr)
         return tr
 
-    def fechar(self):
+    def fechar(self, t_ns=None):
         """Termina o trecho em curso e a sessão; devolve a lista de trechos. Sem nenhuma imagem gravada,
-        o ficheiro é apagado (não fica um bag vazio)."""
+        o ficheiro é apagado (não fica um bag vazio). t_ns: o fim do trecho em curso (reprodução)."""
         if self.trecho is not None:
-            self.terminar_trecho()
-        fim = max(time.time_ns(), self._ultimo_fim + 1)
+            self.terminar_trecho(t_ns)
+        fim = max(self.agora_ns(), self._ultimo_fim + 1)
         self._evento({"evento": "sessao_fim", "stamp_ns": fim}, fim)
         self._fila.put(None)
         self._fio.join()
@@ -458,16 +510,19 @@ class GravadorNulo:
     def deteccoes(self, *a, **k):
         return None
 
+    def n_trecho_da_imagem(self, *a, **k):
+        return None
+
     def estado(self, *a, **k):
         pass
 
-    def iniciar_trecho(self):
+    def iniciar_trecho(self, *a, **k):
         return None
 
-    def terminar_trecho(self):
+    def terminar_trecho(self, *a, **k):
         return None
 
-    def fechar(self):
+    def fechar(self, *a, **k):
         return []
 
     def em_espera(self):

@@ -31,9 +31,10 @@ services:
       <<: *ros-env
       CAMARAS_ATIVAS: ${CAMARAS_ATIVAS:-}
       TAXA: ${TAXA:-1}
+      TRECHOS_REPRODUCAO: ${TRECHOS_REPRODUCAO:-}
     command: reprodutor /data/${BAG:-indicar_BAG}
 
-  percecao:                   # em reprodução: processa as imagens do bag, não grava nada
+  percecao:                   # em reprodução: processa as imagens do bag e grava como ao vivo (data/g05_reproducao_...)
     <<: *ros
     environment:
       <<: *ros-env
@@ -43,6 +44,7 @@ services:
       USAR_GPU: ${USAR_GPU:-auto}
       CUDA_MEMORIA_REDUZIDA: ${CUDA_MEMORIA_REDUZIDA:-0}
       REPRODUCAO: ${BAG:-indicar_BAG}
+      GRAVAR_REPRODUCAO: ${GRAVAR_REPRODUCAO:-1}
       PASTA_REGISTO: /data
     stop_grace_period: 30s
     command: percecao
