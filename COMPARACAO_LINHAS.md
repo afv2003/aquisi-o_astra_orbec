@@ -27,6 +27,7 @@ Ferramenta para comparar, **no mesmo vídeo e na mesma imagem**, o modelo de lin
 9. [Coerência entre vídeo, deteções e imagens](#9-coerência-entre-vídeo-deteções-e-imagens)
 10. [Referência rápida (opções e teclas)](#10-referência-rápida-opções-e-teclas)
 11. [Ficheiros e manutenção do ramo](#11-ficheiros-e-manutenção-do-ramo)
+12. [Métricas nas imagens da referência (`metricas_linhas.py`)](#12-métricas-nas-imagens-da-referência-metricas_linhaspy)
 
 ---
 
@@ -305,6 +306,10 @@ Isto foi verificado nos testes: para cada instante, o `original.png` é igual, p
 | | `--sem-resumo` | não abrir o resumo no fim |
 | `python comparacao_linhas/resumo_comparacao.py` | `[<sessão>]` | resumo de uma sessão (a mais recente) |
 | | `--pasta-registo <pasta>` | onde procurar a mais recente (`data/comparacao`) |
+| `python comparacao_linhas/metricas_linhas.py <conjuntos>` (12) | `--geral <nome>` | o total dos conjuntos (soma das contagens) |
+| | `--saida <pasta>` | pasta dos resultados (`data/comparacao/referencia`) |
+| | `--sem-imagens` | só as tabelas |
+| | `--de-deteccoes <pasta>` | não corre os modelos: refaz tabelas e imagens a partir do `deteccoes.json` |
 
 | Tecla | Janela | Terminal (`--sem-interface`) |
 |---|---|---|
@@ -322,6 +327,7 @@ comparacao_linhas/
     comparacao.py           registo, leitura, concordância e instantes
     ufld.py                 o detetor UFLDv2 (secção 7.3)
     preparar_ufld.py        descarrega e verifica o modelo (secção 1)
+    metricas_linhas.py      métricas dos dois modelos nas imagens da referência (secção 12)
     modelos/ufld.json       configuração do UFLDv2 (no git); modelos/ufld.onnx (fora do git)
 ```
 Usam, sem alterações, os módulos do projeto, a partir de `src/va_g05` (o pacote `va_g05`, como o offline): `linhas.py`, `gpu.py`, `leitura_bag.py`, `registo.py`, `visual.py`, `gui_comum.py` e `caminhos.py` (onde estão a calibração e a pasta `data/`), e o `offline/teclado.py`. As sessões ficam em `data/comparacao/` (a pasta `data/` do repositório). O UFLDv2 não entra na imagem Docker do online (o `.dockerignore` só deixa entrar o `src/`).
@@ -336,3 +342,30 @@ Usam, sem alterações, os módulos do projeto, a partir de `src/va_g05` (o paco
 * Para voltar ao trabalho normal: `git switch main`. O `comparacao_linhas/modelos/ufld.onnx` e o `data/comparacao/` não estão no git e ficam na pasta ao mudar de ramo (as sessões antigas, em `data_comparacao/`, podem ser movidas para `data/comparacao/`).
 
 **Créditos:** [Ultra-Fast-Lane-Detection-v2](https://github.com/cfzd/Ultra-Fast-Lane-Detection-v2), Qin et al., *Ultra Fast Deep Lane Detection with Hybrid Anchor Driven Ordinal Classification*, TPAMI 2022 (licença MIT); conversão para ONNX: [PINTO_model_zoo](https://github.com/PINTO0309/PINTO_model_zoo/tree/main/324_Ultra-Fast-Lane-Detection-v2) (PINTO0309).
+
+## 12. Métricas nas imagens da referência (`metricas_linhas.py`)
+A comparação das secções 3 a 6 mostra onde os dois modelos **diferem**, mas não qual acerta: não há linhas marcadas nesses vídeos. Para isso usam-se as imagens da **referência marcada à mão** do projeto (README 4.11, `docs/referencia/<nome>/`), em que as linhas já estão marcadas. Os dois modelos correm nessas imagens e são comparados com as linhas marcadas, com **o mesmo critério das métricas da referência** (`offline/metricas_referencia.py`), que é o do CULane (7.1):
+* cada linha, prevista ou marcada, é desenhada com 30 px de largura numa imagem de 1640 px (proporcional: ~12 px a 640 px);
+* uma linha prevista está certa se o IoU com uma marcada for **≥ 0,5** (cada marcada só serve uma vez);
+* precisão, recall e F1, por câmara, por conjunto (tipo de estrada) e no geral (a soma das contagens dos conjuntos, como o `--juntar` do `metricas_referencia.py`).
+
+```bash
+python comparacao_linhas/metricas_linhas.py autoestrada_27nov estrada_27nov --geral geral_27nov --saida relatorio/comparacao_linhas
+```
+
+**Os dois modelos recebem a mesma imagem**, corrigida da distorção como no processamento:
+
+| | Corte do topo | Notas |
+|---|---|---|
+| **CLRNet** | o de cada câmara no `montagem_camaras.yaml` (16 % na 5, 46 % na 8), como no `processar_bag.py` | por isso os seus números são **iguais** aos das linhas no `metricas_referencia.py` |
+| **UFLDv2** | **o mesmo do CLRNet** em cada câmara | os dois veem a mesma parte da imagem (é o das imagens) |
+| **UFLDv2 (corte do treino)** | 40 % (`ufld.json`), nas duas câmaras | só nas tabelas: mostra se o corte do projeto o prejudica |
+
+Mede também o **tempo de cada modelo por imagem** (pré-processamento, inferência e descodificação; a primeira inferência não conta), no dispositivo indicado (CPU ou GPU, secção 8).
+
+**Resultados** (em `--saida`):
+* `metricas_linhas.md` e `.json`: resumo por conjunto, tempos, tabelas por câmara (VP, FP, FN, precisão, recall, F1) e quantas linhas cada modelo encontra por imagem;
+* `imagens/<conjunto>/<n>_cam<c>_<t>s.jpg`: **original | CLRNet | UFLDv2 | referência**, com as linhas certas a verde e as erradas a vermelho; a numeração é a das imagens de comparação da referência;
+* `deteccoes.json`: as linhas de cada modelo em cada imagem; com `--de-deteccoes <pasta>` refazem-se as tabelas e as imagens sem voltar a correr os modelos.
+
+As imagens são lidas de `data/referencia/<nome>/` ou, se faltarem, do bag da referência (em `data/`). O `docs/referencia/` e o `data/` não estão no git e ficam na pasta ao mudar de ramo.
