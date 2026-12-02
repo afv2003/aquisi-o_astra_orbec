@@ -831,7 +831,7 @@ data/offline/<viagem>/camaras5e8_<data_hora>/     (duas câmaras; com uma: camar
 * **Tamanho:** ~3 KB por imagem (~300 MB por hora de vídeo de uma câmara).
 
 ### 4.8 Rever ou exportar um trecho (`reproduzir_registo.py`)
-Refaz o vídeo de um registo **sem correr os modelos**: lê as imagens do bag e junta-lhes as deteções com o mesmo `stamp_ns`.
+Refaz o ecrã do `processar_bag.py` a partir de um registo, **sem correr os modelos**: lê as imagens do bag e junta-lhes as deteções com o mesmo `stamp_ns`, a grelha e os avisos registados (vista de cima e coluna dos avisos; `--sem-grelha`: só as câmaras).
 ```bash
 python offline/reproduzir_registo.py                                     # lista os registos e os seus trechos
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio>             # mostra todos os trechos, por ordem
@@ -841,7 +841,7 @@ python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --exportar -
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --camara 8  # registo de duas câmaras: só a câmara 8
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --bag <caminho do .mcap>     # bag mudado de sítio
 ```
-**Teclas:** **Espaço** pausa, **N** trecho seguinte, **1**/**2**/**3** velocidade (tempo real, 2x e 3x mais lento), **-**/**+** passos de 0.5x, **Q**/**Esc** sai. O `.mp4` fica sempre ao ritmo da gravação; com duas câmaras, lado a lado.
+**Teclas:** **Espaço** pausa, **N** trecho seguinte, **1**/**2**/**3** velocidade (tempo real, 2x e 3x mais lento), **-**/**+** passos de 0.5x, **Q**/**Esc** sai. O `.mp4` é o mesmo ecrã, ao ritmo da gravação, em H.264 (abre no PowerPoint; precisa do `imageio-ffmpeg`). Para um só vídeo de vários trechos, com as figuras do relatório: `tools/figura_bag.py --mp4` (3.13).
 
 ### 4.9 Juntar dois registos de uma câmara (`juntar_registos.py`)
 Junta registos feitos com `--camara 5` e `--camara 8` do mesmo bag num registo de duas câmaras:
@@ -1290,7 +1290,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 | Comando | Opções (valor por omissão) |
 |---|---|
 | `python offline/processar_bag.py <bag>.mcap` (4.4) | `--camara 5`, `8`, `5,8` ou `todas` (todas as do bag); `--calib <.yaml>` (só com uma câmara); `--sem-correcao`; `--sem-objetos`, `--sem-linhas`, `--sem-estrada`, `-v` (só vídeo); `--conf-objetos` (0.25); `--classes-objetos "car,truck"` ou `todas` (`CLASSES_ESTRADA`); `--conf-linhas` (0.4); `--corte-linhas` (o de cada câmara: 0.16 / 0.46); `--conf-estrada` (classe mais provável); `--sem-interface`; `--trechos "10-20,35.5-50,60-"` (os do online); `--registar-tudo`; `--sem-grelha`; `--pasta-registo` (`data/offline`) |
-| `python offline/reproduzir_registo.py [<ensaio>]` (4.8) | sem argumentos lista os registos; `--trecho N` (repetível); `--camara 5\|8`; `--exportar`; `--sem-interface` (com `--exportar`); `--bag <.mcap>`; `--pasta-registo` |
+| `python offline/reproduzir_registo.py [<ensaio>]` (4.8) | sem argumentos lista os registos; `--trecho N` (repetível); `--camara 5\|8`; `--exportar`; `--sem-interface` (com `--exportar`); `--sem-grelha`; `--bag <.mcap>`; `--pasta-registo` |
 | `python offline/juntar_registos.py <registo 5> <registo 8>` (4.9) | `--pasta-registo` (ao lado dos originais) |
 | `python offline/gui_resultados.py [<ensaio>]` (4.10) | `--pasta-registo` (`data/offline`) |
 | `python offline/resumo_online.py <sessão>` (3.8) | — |

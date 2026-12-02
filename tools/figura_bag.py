@@ -50,6 +50,7 @@ from va_g05 import caminhos           # noqa: E402
 from va_g05 import aviso_faixa        # noqa: E402
 from va_g05 import aviso_saida_faixa  # noqa: E402
 from va_g05 import geometria          # noqa: E402
+from va_g05 import video              # noqa: E402
 from va_g05 import grelha_local       # noqa: E402
 from va_g05 import leitura_bag        # noqa: E402
 from va_g05 import painel             # noqa: E402
@@ -426,89 +427,26 @@ def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif, mp4=None):
 
 
 class GravadorMP4:
-    """Vídeo do ecrã ao ritmo real: em cada instante t (de 1/fps em 1/fps) fica o ecrã mais recente.
-    Um salto de mais de 1 s (intervalo entre trechos) não é preenchido: o vídeo passa ao trecho seguinte.
-    O tamanho do vídeo é o maior ecrã do primeiro segundo (antes de chegar a grelha, o ecrã pode ainda não
-    ter a vista de cima); os ecrãs mais pequenos são completados com o fundo, sem os deformar."""
-    FUNDO = (12, 12, 12)
+    """Vídeo do ecrã ao ritmo real (video.EscritorMP4): em cada instante t, de 1/fps em 1/fps, fica o ecrã
+    mais recente. Um salto de mais de 1 s (intervalo entre trechos) não é preenchido: o vídeo passa ao
+    trecho seguinte."""
 
     def __init__(self, destino, fps=30.0, largura_max=1920):
-        self.destino, self.fps, self.largura_max = Path(destino), fps, largura_max
+        self.destino, self.fps = destino, fps
+        self.escritor = video.EscritorMP4(destino, fps, largura_max)
         self.t_prox = self.t_ult = None
-        self.tamanho = self.escritor = self.cv_escritor = None
-        self.n = 0
-        self.espera = []                                     # o primeiro segundo, antes de abrir o vídeo
-
-    def _abrir(self):
-        h = max(i.shape[0] for i in self.espera)
-        w = max(i.shape[1] for i in self.espera)
-        self.base = (w, h)
-        if self.largura_max and w > self.largura_max:
-            h, w = int(round(h * self.largura_max / w)), self.largura_max
-        self.tamanho = (w - w % 2, h - h % 2)               # H.264 (yuv420p) pede dimensões pares
-        self.destino.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            import imageio_ffmpeg
-            self.escritor = imageio_ffmpeg.write_frames(
-                str(self.destino), self.tamanho, fps=self.fps, codec="libx264", quality=None,
-                macro_block_size=2, output_params=["-crf", "18", "-preset", "medium", "-movflags", "+faststart"])
-            self.escritor.send(None)
-            self.formato = "H.264"
-        except ImportError:
-            print("Aviso: sem o imageio-ffmpeg (pip install imageio-ffmpeg), o MP4 é gravado em MPEG-4 pelo "
-                  "OpenCV: abre no VLC, mas pode não abrir no PowerPoint.")
-            self.cv_escritor = cv2.VideoWriter(str(self.destino), cv2.VideoWriter_fourcc(*"mp4v"), self.fps,
-                                               self.tamanho)
-            self.formato = "MPEG-4"
-
-    def _quadro(self, img):
-        if self.tamanho is None:
-            self.espera.append(img)
-            if len(self.espera) < self.fps:
-                return
-            self._abrir()
-            espera, self.espera = self.espera, []
-            for i in espera:
-                self._quadro(i)
-            return
-        h, w = img.shape[:2]
-        if (w, h) != self.base:
-            if w <= self.base[0] and h <= self.base[1]:      # mais pequeno: completa com o fundo
-                img = cv2.copyMakeBorder(img, 0, self.base[1] - h, 0, self.base[0] - w, cv2.BORDER_CONSTANT,
-                                         value=self.FUNDO)
-            else:
-                img = cv2.resize(img, self.base, interpolation=cv2.INTER_AREA)
-        if (img.shape[1], img.shape[0]) != self.tamanho:
-            img = cv2.resize(img, self.tamanho, interpolation=cv2.INTER_AREA)
-        if self.escritor is not None:
-            self.escritor.send(np.ascontiguousarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
-        else:
-            self.cv_escritor.write(img)
-        self.n += 1
 
     def escrever(self, img, t_s):
         if self.t_prox is None or t_s - self.t_ult > 1.0 or t_s < self.t_ult:
             self.t_prox = t_s                                # início, ou trecho seguinte
         self.t_ult = t_s
         while self.t_prox <= t_s + 1e-6:
-            self._quadro(img)
+            self.escritor.escrever(img)
             self.t_prox += 1.0 / self.fps
 
     def fechar(self):
-        if self.tamanho is None and self.espera:             # menos de um segundo de vídeo
-            self._abrir()
-            espera, self.espera = self.espera, []
-            for i in espera:
-                self._quadro(i)
-        if self.escritor is not None:
-            self.escritor.close()
-        if self.cv_escritor is not None:
-            self.cv_escritor.release()
-        if self.n:
-            print(f"MP4: {self.destino} ({self.formato}, {self.tamanho[0]}x{self.tamanho[1]}, "
-                  f"{self.n / self.fps:.1f} s a {self.fps:g} imagens/s)")
-        else:
-            print("Sem ecrãs para o MP4.")
+        txt = self.escritor.fechar()
+        print(f"MP4: {self.destino} ({txt})" if txt else "Sem ecrãs para o MP4.")
 
 
 def guardar_instantes(escolhidos, destino):
