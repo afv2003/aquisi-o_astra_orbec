@@ -342,6 +342,9 @@ class TabResumo(ctk.CTkFrame):
                 continue
             lim = m.get(limiar)
             txt = f"limiar {lim:g}" if isinstance(lim, (int, float)) else "classe mais provável"
+            disp = (mod.get("dispositivo") or {}).get(k)
+            if disp:  # GPU (CUDA) ou CPU, como no resumo do online (registos antigos não o têm)
+                txt += f"  ·  {disp}"
             if k in tempos:
                 txt += f"  ·  {tempos[k]:.0f} ms/imagem"
             pares.append((m.get("nome", k), txt))
