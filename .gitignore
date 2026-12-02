@@ -48,3 +48,5 @@ data_comparacao/
 
 # Imagens e notas para o relatório (geradas localmente; não vão para o git)
 relatorio/
+# Referência marcada à mão e métricas (4.11): ficam no PC de quem marca; os números vão para o README
+docs/referencia/
