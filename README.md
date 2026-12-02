@@ -4,7 +4,7 @@
 
 > **Ramo `Main-2` (parte 2).** É o `main` (parte 1) com a integração da aula 11 e a preparação para os outros sensores do carro: o pacote comum `va_manobras` e os perfis `manobra` e `planeamento` (3.16); a gravação, a reprodução e o uso do GNSS, da odometria, do TF do carro e da estrada (`/estrada/centro`) de outros grupos (3.15); os avisos em coordenadas de Frenet quando há estrada (5.4.3 a 5.4.5); o GNSS no mapa do offline (4.10.2); e o plano da parte 2 (abaixo). Sem esses tópicos, tudo funciona como no `main`. Recebe o `main` com `git merge main`.
 
-*Demonstração: `docs/img/demo.gif`, gerado a partir de um bag real com o `tools/figura_bag.py` (3.13).*
+*Resultados numa sessão real (desempenho face a uma referência marcada à mão, frequência, avisos ao longo do tempo): secção [Resultados](#resultados).*
 
 | Sensor | Posição no carro | Driver ROS 2 | Saídas | Equipa |
 |---|---|---|---|---|
@@ -41,7 +41,7 @@ câmaras 5 e 8 ─▶ usb_cam ─▶ /camara<N>/image_raw ─▶ percecao ─▶
 |---|---|---|---|---|
 | `/camara5/image_raw`, `/camara8/image_raw` | `sensor_msgs/Image` (bgr8, 640×480) | `camara5`, `camara8` | 30 Hz | reliable, volatile, keep last 10 (`usb_cam`); a perceção subscreve em *sensor data* (best effort) |
 | `/camara<N>/image_raw/compressed` | `sensor_msgs/CompressedImage` (JPEG, qualidade 95) | `camara<N>` | 30 Hz | reliable, keep last 10 |
-| `/camara<N>/processamento/dados_deteccoes` | `std_msgs/String` (JSON, com `stamp_ns` da imagem) | — (coordenadas na imagem da câmara) | uma por imagem processada: < 1 Hz por câmara em CPU, ~3–4 Hz por câmara com GPU (duas câmaras) | reliable, keep last 10 |
+| `/camara<N>/processamento/dados_deteccoes` | `std_msgs/String` (JSON, com `stamp_ns` da imagem) | — (coordenadas na imagem da câmara) | uma por imagem processada: ~1 Hz por câmara em CPU, ~3–5 Hz por câmara com GPU (duas câmaras; Resultados) | reliable, keep last 10 |
 | `/g05/grelha_local` | `nav_msgs/OccupancyGrid` (0,2 m; x −30 a 10 m, y −10 a 10 m) | `base_link` | uma por imagem processada (como acima) | reliable, keep last 10 |
 | `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao` | `std_msgs/String` (JSON, com `stamp_ns`) | — (as posições no JSON estão no `base_link`) | uma por imagem processada | reliable, keep last 10 |
 | `/tf_static` | `tf2_msgs/TFMessage` | `base_link` → `camara<N>_link` → `camara<N>` | uma vez, no arranque | transient local |
@@ -87,11 +87,66 @@ Os bags não vão para o GitHub (`data/` está no `.gitignore`).
 
 ### Resultados
 
-**Desempenho da deteção** (precisão, recall, F1, IoU) contra uma referência marcada à mão em imagens dos bags reais (4.11): as tabelas de `docs/referencia/<nome>/metricas.md` (`python offline/metricas_referencia.py <nome>`), com exemplos (original | referência | processamento) em `docs/img/`.
+Sessão real de 27/11 (~20 min de vídeo, 16 trechos; **autoestrada = trecho 3**, **estrada = os outros**). Os números saem das ferramentas do repositório (4.11, 3.13); as tabelas completas, as imagens e as notas ficam no relatório.
 
-*(por preencher: a marcação ainda não foi feita)*
+**Deteção e avisos face a uma referência marcada à mão** (`offline/metricas_referencia.py`, 4.11): 200 imagens escolhidas ao acaso, 50 por câmara em autoestrada e 50 por câmara em estrada, marcadas imagem a imagem por inspeção visual (objetos, linhas, área circulável e o estado dos quatro avisos do lado da câmara); avisos com 2 s de vídeo antes de cada imagem.
 
-**Funcionamento ao longo do tempo:** figuras, GIF e métricas (estado de cada aviso ao longo do tempo, imagens processadas por segundo, tempo e latência de cada imagem, mensagens por segundo de cada tópico), com `python tools/figura_bag.py <sessão do online ou ensaio do offline>`, e a comparação do online com o offline no mesmo pedaço, com `python tools/comparar_modos.py` (3.13).
+| | Autoestrada | Estrada | **Geral (200 imagens)** |
+|---|---|---|---|
+| Objetos (YOLOv8n): precisão / recall | 69,9 / 88,9 % | 80,3 / 96,8 % | **77,4 / 94,7 %** (classe certa: 99,6 %) |
+| Linhas (CLRNet): precisão / recall | 90,6 / 19,7 % | 40,9 / 11,7 % | **70,4 / 17,0 %** |
+| Área circulável (YOLOP): IoU (precisão / recall) | 57,7 % (92 / 61 %) | 46,8 % (82 / 52 %) | **53,1 %** (88 / 57 %) |
+| Mudança de faixa: acerto; OCUPADA precisão / recall | 51,0 %; 50 / 80 % | 76,8 %; 45 / 100 % | **62,6 %; 46 / 93 %** |
+| Tipo de linha: "pode mudar" em linha contínua | 0 em 52 | 1 em 29 | **1 em 81** (tracejadas reconhecidas: 3,8 %) |
+| Saída de faixa: acerto (alarmes falsos) | 41,0 % (0) | 44,9 % (0) | **42,9 % (0)** |
+| Colisão: acerto; alerta precisão / recall | 95,9 %; — / 0 % (4 marcados) | 92,5 %; 100 / 50 % | **94,2 %; 100 / 36 %** |
+
+* Os veículos são quase todos encontrados; os falsos positivos repetem-se: caixas duplicadas em carros estacionados, o suporte do lidar e sinais como "stop sign".
+* As linhas são o ponto fraco (5.4.8): quase só a mais próxima, muito precisa na autoestrada; na estrada, os lancis contam como erro (regra do CULane).
+* Os avisos falham sobretudo por falta de linhas e pela área circulável: berma larga dada como faixa LIVRE (autoestrada), carros estacionados como OCUPADA (estrada). Nunca houve alarme falso de saída de faixa, e o "pode mudar" quase nunca aparece em erro. Os alertas de colisão estão sempre certos, mas chegam tarde a quem já está ao lado.
+* Limites da medida: uma sessão, de dia e com tempo seco; marcação a olho; os avisos foram medidos numa amostra do bag (1 imagem em cada 20), o que os penaliza.
+
+![Referência e processamento](docs/img/referencia_exemplo.jpg)
+*Original | referência | processamento (câmara 5, trecho 3): o carro e a área circulável são encontrados; o CLRNet não vê as linhas nesta imagem.*
+
+**Linhas: CLRNet vs UFLDv2** (ramo `Extra-Line-Comparison`, as mesmas 200 imagens e o mesmo critério): o CLRNet fica.
+
+| Modelo (ResNet34, CULane) | Precisão | Recall | F1 | Tempo por imagem (GPU) |
+|---|---|---|---|---|
+| **CLRNet** | **70,4 %** | **17,0 %** | **27,3 %** | **24 ms** |
+| UFLDv2 | 1,2 % | 0,4 % | 0,7 % | 46 ms |
+
+O UFLDv2 procura as linhas em posições fixas, pensadas para uma câmara virada para a frente: nas câmaras laterais dá linhas em zigue-zague (1 certa em 80).
+
+![CLRNet vs UFLDv2](docs/img/linhas_clrnet_ufldv2.jpg)
+*Original | CLRNet | UFLDv2 | referência (verde: certa; vermelho: errada).*
+
+**Calibração** (2.1): erro RMS de 0,48 px (câmara 5, 38 fotos) e 0,46 px (câmara 8, 44 fotos). A lente distorce pouco: até ~10 px (câmara 5) e ~15 px (câmara 8) na zona coberta pelo xadrez, em 640×480. Na câmara 8 a distorção é assimétrica (coeficientes tangenciais estáveis numa reamostragem das fotos): é da lente, não da calibração.
+
+![Deslocamento da correção da distorção](docs/img/calibracao_deslocamento.png)
+
+**Frequência e tempo por imagem** (o mesmo pedaço, 900–940 s, as duas câmaras; offline num portátil com RTX 3050 Ti Laptop e Ryzen 9 6900HX):
+
+| Offline | Objetos | Linhas | Estrada | Decisão | **Total por imagem** | **Imagens/s (duas câmaras)** |
+|---|---|---|---|---|---|---|
+| GPU, sem janela | 23 ms | 24 ms | 49 ms | 4 ms | **105 ms** | **9,3** |
+| GPU, com janela | 23 ms | 28 ms | 52 ms | 5 ms | 112 ms (+56 ms de desenho) | 6,0 |
+| CPU, sem janela | 80 ms | 187 ms | 232 ms | 5 ms | **510 ms** | **1,95** |
+| CPU, com janela | 75 ms | 182 ms | 243 ms | 5 ms | 512 ms (+66 ms de desenho) | 1,7 |
+
+O vídeo tem 60 imagens/s (2 × 30): o offline processa todas ao seu ritmo; o online, ao ritmo do vídeo, só as que consegue (com estes tempos, ~1 em cada 6 de cada câmara na GPU). GPU e CPU dão praticamente as mesmas deteções (linhas iguais em todas as imagens; o mesmo número de objetos em 99 %). O online (as mesmas medições, latência e imagens perdidas) e a comparação online vs offline (`tools/comparar_modos.py`): *por preencher (medições em curso)*.
+
+![Tempo por imagem e frequência](docs/img/frequencia_offline.png)
+
+**Funcionamento ao longo do tempo** (`tools/figura_bag.py`, 3.13): os avisos em cada imagem do pedaço da demonstração (900–940 s, trechos 13 e 14, estrada com ultrapassagens).
+
+![Avisos ao longo do tempo](docs/img/avisos_900_940_offline.png)
+
+| Aviso | % das imagens em cada estado (900–940 s) |
+|---|---|
+| Mudança de faixa (esq. / dir.) | OCUPADA 88 %, LIVRE 12 % / SEM FAIXA 60 %, LIVRE 28 %, OCUPADA 12 % |
+| Saída de faixa (esq. / dir.) | OK 69 %, SEM LINHA 31 % / OK 69 %, SEM LINHA 27 %, PERTO 3 % |
+| Colisão | LIVRE 47 %, PERIGO 30 %, AVISO 23 % |
 
 ### Parte 2: plano
 
@@ -236,7 +291,7 @@ src/va_g05/                   pacote ROS 2 do G5 (package.xml, setup.py)
 scripts/                      online.sh (arranque do online), trecho.sh, alternar_camara.sh
 offline/                      processar_bag.py, reproduzir_registo.py, juntar_registos.py, gui_resultados.py, ...
 tools/                        calibrar_astra.py, figura_bag.py, comparar_modos.py, exportar_linhas.py, figura_manobra.py, rota_de_bag.py
-docs/                         layout.json (Lichtblick / Foxglove), img/ (figuras e GIF), referencia/ (marcação e métricas, 4.11)
+docs/                         layout.json (Lichtblick / Foxglove), img/ (figuras do README), referencia/ (marcação e métricas, 4.11; fora do git)
 data/                         bags e gravações (não vão para o git)
 ```
 
@@ -359,7 +414,7 @@ git switch Extra-Line-Comparison && git merge main && git push && git switch mai
 | processamento offline, registos, janela de resultados | `offline/` | — |
 | calibração, figuras para o relatório, exportação de modelos | `tools/` | — |
 | testes | `src/va_g05/test/` | correm no CI |
-| referência marcada à mão e métricas (4.11) | `docs/referencia/<nome>/` (imagens em `data/referencia/`, fora do git) | copiar as tabelas para a secção Resultados |
+| referência marcada à mão e métricas (4.11) | `docs/referencia/<nome>/` (e imagens em `data/referencia/`; tudo fora do git) | copiar as tabelas para a secção Resultados |
 | dependências Python | `requirements.txt` (sistema: `Dockerfile`) | `docker compose build` e `pip install` no `venv` |
 | bags, gravações, registos | `data/` (ou o disco do `DADOS`) | não vão para o git |
 
@@ -947,8 +1002,8 @@ Todas as opções: 6.1.
 
 ### 4.5 Desempenho e GPU (no `venv`)
 O painel mostra o tempo de cada etapa e as imagens processadas por segundo (ex. `1.2 img/s · gravado a 30 img/s`); no fim, o terminal mostra a média.
-* **CPU:** bem mais lento do que a gravação (33 ms por imagem): linhas e estrada, algumas centenas de ms cada; YOLO, ~100 ms. O vídeo não perde imagens, só passa mais devagar.
-* **GPU** (RTX 3050 Ti Laptop, 640 px, medido antes do YOLO em ONNX): objetos ~20 ms, linhas ~37 ms, estrada ~62 ms; com as três, 7 a 8 imagens por segundo.
+* **CPU** (Ryzen 9 6900HX): bem mais lento do que a gravação (33 ms por imagem): linhas ~185 ms, estrada ~235 ms, objetos ~80 ms; ~2 imagens por segundo (as duas câmaras). O vídeo não perde imagens, só passa mais devagar.
+* **GPU** (RTX 3050 Ti Laptop, 640 px): objetos ~23 ms, linhas ~24 ms, estrada ~49 ms, decisão ~4 ms; ~9 imagens por segundo sem janela, ~6 com janela (o desenho custa ~55 ms por imagem). Medições: Resultados.
 * Com janela, só espera o que falta para o ritmo da gravação; sem janela, nunca espera.
 
 **Usar a GPU NVIDIA** (o `requirements.txt` traz as linhas de GPU em comentário):
@@ -1149,7 +1204,7 @@ Os resultados vão para `docs/referencia/<nome>/metricas.md` (tabelas prontas pa
 
 **Por tipo de estrada e geral.** Para ter números por tipo de estrada, faz-se um conjunto para cada tipo (com `--entre` nos trechos desse tipo; p. ex. 50 imagens por câmara em autoestrada e outras 50 em estrada) e calculam-se as métricas de cada um. O geral não se marca nem se processa outra vez: `--juntar` lê as contagens guardadas em cada `metricas.json` (VP, FP e FN dos objetos e das linhas, píxeis da estrada, matrizes dos avisos), soma-as e recalcula as percentagens, como se fosse um só conjunto (não é a média das percentagens). Grava em `docs/referencia/<nome>/metricas.md`, com uma tabela-resumo com uma coluna por conjunto e a do geral.
 
-* **No git:** `docs/referencia/<nome>/` (poucos KB; qualquer pessoa pode recalcular os números) e as figuras usadas em `docs/img/`; não as imagens de `data/referencia/` nem os bags.
+* **Fora do git:** `docs/referencia/<nome>/` (marcações e métricas) fica no PC de quem marca, como os bags e as imagens de `data/referencia/` (está no `.gitignore`); os números principais vão para a secção Resultados e as figuras usadas para `docs/img/` (no git).
 * **Interpretação:** os modelos foram treinados com câmaras viradas para a frente (secção 5): espera-se pior nas laterais, sobretudo nas linhas e na estrada. Marque OCUPADA só até 20 m atrás, senão conta como erro do processamento. A marcação dos avisos é uma estimativa a olho (distâncias de 0,3 m e tempos até contacto não se medem numa imagem): os erros de um nível (PERTO / A_PISAR, AVISO / PERIGO) pesam menos do que os de alerta / sem alerta, que é o que a precisão e o recall do alerta medem. Bags gravados a poucas imagens por segundo dão pouco contexto (o tipo da linha precisa de 2 imagens em 2 s).
 
 ## 5. Modelos de deteção (comuns aos dois modos)
@@ -1743,7 +1798,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | `data/g05_resultados_<data_hora>/` | `ros2 bag record` dos resultados (3.13) | `scripts/online.sh --gravar` (perfil `gravar`) | não |
 | `data/offline/<viagem ou sessão online>/<ensaio>/` | registo das deteções (`deteccoes.mcap`, `ensaio.json`, vídeos `.mp4`, trajetos e referências do percurso) | `offline/processar_bag.py`, `juntar_registos.py`, `reproduzir_registo.py`, `gui_resultados.py` | não |
 | `docs/img/` | figuras e GIF para o README, o relatório e a apresentação | `tools/figura_bag.py`, `offline/metricas_referencia.py --figuras` | sim (as que forem usadas) |
-| `docs/referencia/<nome>/` | amostra, marcações (`anotacoes/*.json`) e métricas (`metricas.md`, `metricas.json`) | `offline/anotar_referencia.py`, `offline/metricas_referencia.py` | sim |
+| `docs/referencia/<nome>/` | amostra, marcações (`anotacoes/*.json`) e métricas (`metricas.md`, `metricas.json`) | `offline/anotar_referencia.py`, `offline/metricas_referencia.py` | não (os números vão para Resultados) |
 | `data/referencia/<nome>/` | imagens da referência: original, referência, processamento e comparação | os mesmos | não |
 | `relatorio/` | imagens e notas só para o relatório (ex. `relatorio/imagens/corte_linhas/`, o corte do CLRNet de 5.4.8) | à mão | não (`.gitignore`) |
 
