@@ -427,25 +427,18 @@ def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif, mp4=None):
 
 
 class GravadorMP4:
-    """Vídeo do ecrã ao ritmo real (video.EscritorMP4): em cada instante t, de 1/fps em 1/fps, fica o ecrã
-    mais recente. Um salto de mais de 1 s (intervalo entre trechos) não é preenchido: o vídeo passa ao
-    trecho seguinte."""
+    """Vídeo do ecrã ao ritmo real (video.VideoAoRitmo): os intervalos entre trechos (mais de 1 s sem
+    imagens) não são preenchidos."""
 
     def __init__(self, destino, fps=30.0, largura_max=1920):
-        self.destino, self.fps = destino, fps
-        self.escritor = video.EscritorMP4(destino, fps, largura_max)
-        self.t_prox = self.t_ult = None
+        self.destino = destino
+        self.video = video.VideoAoRitmo(destino, fps, largura_max, saltar_s=1.0)
 
     def escrever(self, img, t_s):
-        if self.t_prox is None or t_s - self.t_ult > 1.0 or t_s < self.t_ult:
-            self.t_prox = t_s                                # início, ou trecho seguinte
-        self.t_ult = t_s
-        while self.t_prox <= t_s + 1e-6:
-            self.escritor.escrever(img)
-            self.t_prox += 1.0 / self.fps
+        self.video.escrever(img, t_s)
 
     def fechar(self):
-        txt = self.escritor.fechar()
+        txt = self.video.fechar()
         print(f"MP4: {self.destino} ({txt})" if txt else "Sem ecrãs para o MP4.")
 
 

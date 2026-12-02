@@ -102,6 +102,13 @@ class Reproducao:
         self.nome_modelo = {k: modelos.get(k, {}).get("nome", k) for k in MODELOS}
         self.carregado = {k: bool(modelos.get(k, {}).get("carregado", True)) for k in MODELOS}
         self.decisao = self._preparar_decisao() if decisao else None
+        # ritmo do processamento: o tempo que cada imagem levou (tempos_ms do registo; sem ele, a média do
+        # ensaio). "janela" junta o desenho e a espera da janela (ciclo - total, em média)
+        tm = (self.ensaio.get("processamento") or {}).get("tempo_medio_ms") or {}
+        self.total_medio_ms = tm.get("total")
+        self.desenho_medio_ms = max(0.0, tm["ciclo"] - tm["total"]) if tm.get("ciclo") and tm.get("total") else 0.0
+        self.t_processamento_s = 0.0
+        self.n_processadas = 0
 
     # ------------------------------------------------------------------ decisão local (grelha e avisos)
     def _preparar_decisao(self):
@@ -239,6 +246,8 @@ class Reproducao:
         principal = self.camara_principal(trecho)
         ultima = {c: None for c in self.camaras}
         dados_cam = {}
+        self.t_processamento_s = 0.0          # tempo de processamento acumulado no trecho (todas as imagens)
+        self.n_processadas = 0
         dec = self._estado_decisao(trecho) if (self.decisao and desenhar) else None
 
         def ecra(t_ns):
@@ -264,6 +273,10 @@ class Reproducao:
                 continue
             dados = self.deteccoes[cam].get(msg.log_time_ns)
             dados_cam[cam] = dados
+            ms = ((dados or {}).get("tempos_ms") or {}).get("total") or self.total_medio_ms
+            if ms:
+                self.t_processamento_s += ms / 1000.0
+                self.n_processadas += 1
             if desenhar:
                 ultima[cam] = self.desenhar(frame, dados, trecho, msg.log_time_ns, cam)
                 if dec:

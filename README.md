@@ -889,7 +889,7 @@ python offline/processar_bag.py <bag>.mcap --camara 5                        # s
 python offline/processar_bag.py <bag>.mcap --pasta-registo outra_pasta       # registos noutra pasta
 ```
 * **Sem opções, os trechos são os do online**, com os mesmos números e instantes.
-* **`--trechos`**: em segundos desde o início da sessão (`60-` = até ao fim); as imagens fora deles **saltam-se** sem correr os modelos. `--registar-tudo` = `--trechos 0-`.
+* **`--trechos`**: em segundos desde o início da sessão (`60-` = até ao fim); as imagens fora deles **saltam-se** sem correr os modelos. `--registar-tudo` = `--trechos 0-`. Um pedaço que atravessa vários trechos do online é cortado nos limites destes (entre eles não há vídeo): por exemplo, `900-940` na sessão de 27/11 dá o trecho 1 (= 13 do online) e o trecho 2 (= 14), cada um com o seu percurso (4.10.2).
 * Com as duas câmaras, um só ensaio, com trechos comuns. Desligar um modelo ou a correção a meio fica indicado imagem a imagem.
 
 ### 4.7 Onde fica o registo e formato
@@ -924,8 +924,9 @@ python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --exportar  
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --exportar --sem-interface   # só grava, sem janela
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --camara 8  # registo de duas câmaras: só a câmara 8
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --bag <caminho do .mcap>     # bag mudado de sítio
+python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --ritmo processamento --exportar   # ao ritmo da análise
 ```
-**Teclas:** **Espaço** pausa, **N** trecho seguinte, **1**/**2**/**3** velocidade (tempo real, 2x e 3x mais lento), **-**/**+** passos de 0.5x, **Q**/**Esc** sai. O `.mp4` é o mesmo ecrã, ao ritmo da gravação, em H.264 (abre no PowerPoint; precisa do `imageio-ffmpeg`). Para um só vídeo de vários trechos, com as figuras do relatório: `tools/figura_bag.py --mp4` (3.13).
+**Teclas:** **Espaço** pausa, **N** trecho seguinte, **1**/**2**/**3** velocidade (tempo real, 2x e 3x mais lento), **-**/**+** passos de 0.5x, **Q**/**Esc** sai. **Ritmo** (`--ritmo`, na janela e no `.mp4`): `gravacao` (omissão, tempo real); `processamento`, em que cada imagem dura o tempo que levou a processar (`tempos_ms` do registo: a frequência de análise, ~9 imagens/s com GPU e ~2 em CPU); `janela`, o mesmo mais o desenho da janela (como se viu no `processar_bag.py`). O `.mp4` é o mesmo ecrã, em H.264 (abre no PowerPoint; precisa do `imageio-ffmpeg`). Para um só vídeo de vários trechos, com as figuras do relatório: `tools/figura_bag.py --mp4` (3.13).
 
 ### 4.9 Juntar dois registos de uma câmara (`juntar_registos.py`)
 Junta registos feitos com `--camara 5` e `--camara 8` do mesmo bag num registo de duas câmaras:
@@ -1383,7 +1384,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 | Comando | Opções (valor por omissão) |
 |---|---|
 | `python offline/processar_bag.py <bag>.mcap` (4.4) | `--camara 5`, `8`, `5,8` ou `todas` (todas as do bag); `--calib <.yaml>` (só com uma câmara); `--sem-correcao`; `--sem-objetos`, `--sem-linhas`, `--sem-estrada`, `-v` (só vídeo); `--conf-objetos` (0.25); `--classes-objetos "car,truck"` ou `todas` (`CLASSES_ESTRADA`); `--conf-linhas` (0.4); `--corte-linhas` (o de cada câmara: 0.16 / 0.46); `--conf-estrada` (classe mais provável); `--sem-interface`; `--trechos "10-20,35.5-50,60-"` (os do online); `--registar-tudo`; `--sem-grelha`; `--pasta-registo` (`data/offline`) |
-| `python offline/reproduzir_registo.py [<ensaio>]` (4.8) | sem argumentos lista os registos; `--trecho N` (repetível); `--camara 5\|8`; `--exportar`; `--sem-interface` (com `--exportar`); `--sem-grelha`; `--bag <.mcap>`; `--pasta-registo` |
+| `python offline/reproduzir_registo.py [<ensaio>]` (4.8) | sem argumentos lista os registos; `--trecho N` (repetível); `--camara 5\|8`; `--exportar`; `--sem-interface` (com `--exportar`); `--sem-grelha`; `--ritmo gravacao\|processamento\|janela`; `--bag <.mcap>`; `--pasta-registo` |
 | `python offline/juntar_registos.py <registo 5> <registo 8>` (4.9) | `--pasta-registo` (ao lado dos originais) |
 | `python offline/gui_resultados.py [<ensaio>]` (4.10) | `--pasta-registo` (`data/offline`) |
 | `python offline/resumo_online.py <sessão>` (3.8) | — |

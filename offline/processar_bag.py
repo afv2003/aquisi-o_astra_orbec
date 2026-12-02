@@ -433,7 +433,9 @@ def alternar_trecho(extra=None):
         registador.iniciar_trecho(extra=extra)
         abrir_intervalos_online()
         print(f"\nRegisto: trecho {registador.trecho['n']} iniciado"
-              + (" (trecho do online)." if extra and extra.get("origem") == "online" else "."))
+              + (" (trecho do online)." if extra and extra.get("origem") == "online" else
+                 f" (dentro do trecho {extra['trecho_online']} do online)." if extra and extra.get("trecho_online")
+                 else "."))
 
 
 def tempo_txt(seg):
@@ -448,6 +450,7 @@ def tempo_txt(seg):
 ativas_online = set(camaras)
 t_atual_ns = None                   # instante da última mensagem lida do bag
 intervalos_online = None            # {câmara: [[início, fim], ...]} do trecho em curso
+trecho_online = None                # número do trecho do online em curso (None: fora dos trechos do online)
 
 
 def abrir_intervalos_online(t_ns=None):
@@ -476,7 +479,7 @@ def fechar_intervalos_online(t_ns=None):
 
 def tratar_evento_online(msg):
     """Mensagens de /processamento/trechos e /processamento/estado_camaras de um bag do online."""
-    global ativas_online, start_time_sec
+    global ativas_online, start_time_sec, trecho_online
     import json
     try:
         ev = json.loads(msg.ros_msg.data)
@@ -503,7 +506,16 @@ def tratar_evento_online(msg):
         # bag sem índice: os tempos contam-se desde o início da sessão online (como com índice)
         start_time_sec = ev["stamp_ns"] / 1e9
         registador.metadados["bag"]["inicio_ns"] = ev["stamp_ns"]
+    if ev.get("evento") == "inicio":
+        trecho_online = ev.get("trecho")
+    elif ev.get("evento") == "fim":
+        trecho_online = None
     if not trechos_do_online:
+        # --trechos num bag do online: um trecho pedido que atravessa vários do online é cortado nos limites
+        # destes (entre eles não há vídeo); cada parte é um trecho do registo e guarda o número do trecho do
+        # online a que pertence (ex. "900-940" na sessão de 27/11: trecho 1 = 13 do online, trecho 2 = 14)
+        if ev.get("evento") in ("inicio", "fim") and registador.a_registar:
+            alternar_trecho()
         return
     if ev.get("evento") == "inicio":
         if registador.a_registar:
@@ -595,7 +607,8 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     if trechos_pedidos is not None:
         dentro = any(a <= t_rel <= b for a, b in trechos_pedidos)
         if dentro != registador.a_registar:
-            alternar_trecho()
+            alternar_trecho(extra={"trecho_online": trecho_online}
+                            if (dentro and trecho_online is not None) else None)
 
     # Ritmo: intervalo entre imagens na gravação vs. tempo que o processamento demorou.
     # O ritmo da gravação de cada câmara é o intervalo entre as suas imagens; a espera usa o intervalo
