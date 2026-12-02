@@ -33,6 +33,7 @@ uso() {
     echo "  em reprodução:"
     echo "  --taxa <x>          : velocidade (1 = tempo real, 0.5 = metade, 2 = o dobro)"
     echo "  --camara <N>        : reproduzir só uma das câmaras do bag"
+    echo "  --trechos \"a-b,...\" : reproduzir só estas partes (s desde o início da sessão, ex. \"900-940\")"
     echo "Antes: a imagem construída (docker compose build; README, secção 3.6)."
     echo "Ao vivo, a deteção corre sempre; o vídeo original (JPEG) e as deteções só são gravados nos trechos:"
     echo "  tecla R na janela, ou, sem janela, bash scripts/trecho.sh (noutro terminal)."
@@ -55,7 +56,7 @@ valor_env() {
     echo "${v:-$omissao}"
 }
 
-export SEM_INTERFACE=0 SEM_CORRECAO=0 REGISTAR_TUDO=0 SEM_PROCESSAMENTO=0 REPRODUCAO="" TAXA=1
+export SEM_INTERFACE=0 SEM_CORRECAO=0 REGISTAR_TUDO=0 SEM_PROCESSAMENTO=0 REPRODUCAO="" TAXA=1 TRECHOS_REPRODUCAO=""
 RVIZ=0
 FOXGLOVE=0
 GRAVAR=0
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
         --gravar) GRAVAR=1 ;;
         --bag) [ $# -ge 2 ] || uso; BAG_PEDIDO="$2"; shift ;;
         --taxa) [ $# -ge 2 ] || uso; TAXA="$2"; shift ;;
+        --trechos) [ $# -ge 2 ] || uso; TRECHOS_REPRODUCAO="$2"; shift ;;
         --camara) [ $# -ge 2 ] || uso; CAMARA_BAG="$2"; shift ;;
         --percurso) [ $# -ge 2 ] || uso; PERCURSO="$2"; shift ;;
         -h|--help) uso ;;
@@ -148,10 +150,11 @@ if [ -n "$BAG_PEDIDO" ]; then
     export REPRODUCAO="$BAG"
     export SESSAO="g05_reproducao_$(basename "$BAG" .mcap)_$(date +%Y%m%d_%H%M%S)"
     servicos=(reprodutor percecao planeador)
-    echo "Modo: REPRODUÇÃO de $BAG_PEDIDO (câmara(s) $CAMARAS_ATIVAS; velocidade x$TAXA)"
+    echo "Modo: REPRODUÇÃO de $BAG_PEDIDO (câmara(s) $CAMARAS_ATIVAS; velocidade x$TAXA${TRECHOS_REPRODUCAO:+; só $TRECHOS_REPRODUCAO s})"
     echo "  a perceção, o planeador e o visualizador são os mesmos do ao vivo; nada é gravado"
 else
     # ------------------------------------------------------------ AO VIVO (câmaras)
+    [ -z "$TRECHOS_REPRODUCAO" ] || { echo "Erro: --trechos é só para a reprodução (--bag)."; exit 1; }
     [ ${#camaras[@]} -ge 1 ] && [ ${#camaras[@]} -le 2 ] || uso
     if [ ${#camaras[@]} -eq 2 ] && [ "${camaras[0]}" = "${camaras[1]}" ]; then
         echo "Erro: indicou a câmara ${camaras[0]} duas vezes."
