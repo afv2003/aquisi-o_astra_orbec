@@ -13,8 +13,9 @@ o exportar para um vídeo .mp4.
   python offline/reproduzir_registo.py <pasta_do_ensaio> --exportar # grava trecho_<N>.mp4 na pasta do ensaio
   python offline/reproduzir_registo.py <pasta_do_ensaio> --camara 8 # registo de duas câmaras: só a câmara 8
 
-Num registo de duas câmaras, as imagens aparecem lado a lado (5 à esquerda, 8 à direita), tal como
-no processar_bag.py, e o vídeo exportado também.
+O ecrã é o do processar_bag.py: as câmaras lado a lado (5 à esquerda, 8 à direita), a vista de cima
+(grelha local) e a coluna dos avisos registados (--sem-grelha: só as câmaras). O vídeo exportado é o
+mesmo ecrã, ao ritmo da gravação, em H.264 (video.py; precisa do imageio-ffmpeg, no requirements.txt).
 """
 import argparse
 import sys
@@ -26,6 +27,7 @@ import cv2
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "va_g05"))   # biblioteca comum (pacote va_g05)
 from va_g05 import caminhos
 from va_g05 import registo
+from va_g05 import video
 from va_g05 import visual
 from reproducao import Reproducao, ErroRegisto
 
@@ -40,6 +42,8 @@ parser.add_argument("--sem-interface", action="store_true",
                     help="Não mostrar o vídeo (só com --exportar; é mais rápido)")
 parser.add_argument("--camara", type=str, default=None,
                     help="Num registo de duas câmaras, mostrar só esta (5 ou 8). Por omissão: todas, lado a lado")
+parser.add_argument("--sem-grelha", action="store_true",
+                    help="Só as câmaras, sem a vista de cima nem a coluna dos avisos")
 parser.add_argument("--bag", type=str, default=None,
                     help="Caminho do bag original, se tiver mudado de sítio desde o processamento")
 parser.add_argument("--pasta-registo", type=str, default=None,
@@ -94,7 +98,8 @@ if args.ensaio is None:
 
 # --- Ler o ensaio, as deteções e encontrar o bag original (reproducao.py) ---
 try:
-    rep = Reproducao(args.ensaio, bag=args.bag, camaras=[args.camara] if args.camara else None)
+    rep = Reproducao(args.ensaio, bag=args.bag, camaras=[args.camara] if args.camara else None,
+                     decisao=not args.sem_grelha)
 except ErroRegisto as e:
     print(f"Erro: {e}")
     sys.exit(1)
@@ -117,6 +122,9 @@ print(f"  {sum(len(d) for d in rep.deteccoes.values())} imagens com deteções; 
 if rep.aviso_tamanho:
     print(f"Aviso: o bag '{rep.bag}' não tem o mesmo tamanho que o processado; pode não ser o mesmo ficheiro.")
 print(f"  bag original: {rep.bag}")
+if not args.sem_grelha and rep.decisao is None:
+    print("  (o registo não tem a grelha nem os avisos: feito com --sem-grelha ou antes da decisão local; "
+          "só as câmaras)")
 
 janela = "Reproducao do registo"
 if not args.sem_interface:
@@ -169,8 +177,8 @@ for t in trechos:
 
         if args.exportar:
             if escritor is None:
-                escritor = cv2.VideoWriter(str(caminho_video), cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
-            escritor.write(frame)
+                escritor = video.EscritorMP4(caminho_video, fps)
+            escritor.escrever(frame)
 
         if args.sem_interface:
             if n_img % 15 == 0:
@@ -201,8 +209,7 @@ for t in trechos:
             break
 
     if escritor is not None:
-        escritor.release()
-        print(f"\r  vídeo gravado: {caminho_video} ({n_img} imagens)".ljust(60))
+        print(f"\r  vídeo gravado: {caminho_video} ({escritor.fechar()})".ljust(60))
     if sem_det:
         print(f"  Aviso: {sem_det} imagem(ns) do bag neste trecho não têm deteções no registo"
               + (" (numa das câmaras) " if rep.duas else " ") +
