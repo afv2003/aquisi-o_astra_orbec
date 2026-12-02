@@ -596,6 +596,7 @@ Em vez dos drivers, o `reprodutor` publica as imagens do bag **nos mesmos tópic
 bash scripts/online.sh --bag data/g05_camaras_<data_hora>/g05_camaras_<data_hora>_0.mcap
 bash scripts/online.sh --bag /media/<disco>/g05_camaras_<data_hora>_0.mcap --rviz   # bag noutro sítio, com o RViz
 bash scripts/online.sh --bag <bag.mcap> --taxa 0.5                            # a metade da velocidade
+bash scripts/online.sh --bag <bag.mcap> --trechos "900-940"                    # só esta parte (s desde o início da sessão)
 bash scripts/online.sh --bag <bag.mcap> --camara 5                            # só uma das câmaras
 bash scripts/online.sh --bag <bag.mcap> -i                                    # sem janela
 ```
@@ -1010,7 +1011,7 @@ As métricas (precisão, recall, F1, IoU) precisam de uma **referência**: o que
 python offline/anotar_referencia.py ref1 --bag data/<sessão>/<bag>.mcap --n 60     # cria o conjunto "ref1" e abre a janela
 python offline/anotar_referencia.py ref1                                           # continuar mais tarde (abre na 1.ª por marcar)
 ```
-* **Escolha ao acaso** (não só as imagens "bonitas"): metade de cada câmara, com pelo menos 2 s entre imagens da mesma câmara (`--intervalo-min`); a mesma semente (`--semente`, 1) dá sempre a mesma escolha. Vários bags: `--bag` repetido; uma câmara: `--camara 5`. **50 a 100 imagens** chegam (1 a 2 minutos por imagem).
+* **Escolha ao acaso** (não só as imagens "bonitas"): metade de cada câmara, com pelo menos 2 s entre imagens da mesma câmara (`--intervalo-min`); a mesma semente (`--semente`, 1) dá sempre a mesma escolha. Vários bags: `--bag` repetido; uma câmara: `--camara 5`; só uma parte do vídeo (ex. a mesma da demonstração): `--entre "900-940"` (s desde o início da sessão). **50 a 100 imagens** chegam (1 a 2 minutos por imagem).
 * A imagem aparece **corrigida da distorção** (a que os modelos recebem) e **sem as deteções**, para não influenciar a marcação, com as cores do processamento.
 * **Marca-se tudo o que se vê dos três:** objetos (**O**), linhas (**L**) e área circulável (**E**); o que não for marcado conta como "não existe". Uma imagem inútil (desfocada, tapada) marca-se com **I**.
 * **E o estado de cada aviso do lado da câmara** (a 5 vê a esquerda, a 8 a direita), nos **menus** do painel à direita (clicar no menu e escolher a opção): mudança de faixa, tipo da linha, saída de faixa e colisão. Um aviso que fique **por marcar** (a vermelho) não entra nas métricas desse aviso. A aproximação (colisão, saída de faixa) não se vê numa imagem parada: **R** mostra a imagem da mesma câmara **~1 s antes** (`<id>_antes.png`, lida do bag com a original), e outra vez **R** volta.
@@ -1533,7 +1534,7 @@ Antes: o `venv` ativado (4.3); o `processar_bag.py` precisa do bag (4.2); os out
 | | `--pasta-registo <pasta>` | pasta dos registos (`data/offline`) |
 | `python offline/resumo_online.py <pasta da sessão>` (3.8) | — | resumo de uma sessão do online, fora do Docker |
 | `python offline/anotar_referencia.py <nome>` (4.11) | `--bag <.mcap>` (repetível) | cria o conjunto com imagens desses bags (sem `--bag`: continua a marcar) |
-| | `--n N`, `--camara 5\|8`, `--semente S`, `--intervalo-min s` | número de imagens (60), só uma câmara, semente da escolha (1), segundos entre imagens (2) |
+| | `--n N`, `--camara 5\|8`, `--semente S`, `--intervalo-min s`, `--entre "a-b"` | número de imagens (60), só uma câmara, semente da escolha (1), segundos entre imagens (2), só esta parte do vídeo |
 | | `--imagem N` | abrir na imagem N |
 | `python offline/metricas_referencia.py <nome>` (4.11) | `--figuras N` | copia N comparações para `docs/img` |
 | | `--sem-imagens` | só as métricas, sem gravar as imagens |
@@ -1556,6 +1557,7 @@ Antes: a imagem construída (3.6, passo 1: `docker compose build`, com o `ONNX_P
 | | `--registar-tudo` | ao vivo: começa um trecho logo no arranque (grava desde o início) |
 | | `--sem-processamento` | ao vivo: só as câmaras e a gravação dos trechos, sem os modelos |
 | | `--taxa X` | em reprodução: velocidade (1 = tempo real) |
+| | `--trechos "a-b,..."` | em reprodução: só estas partes do bag (s desde o início da sessão, como no `processar_bag.py --trechos`) |
 | | `--camara N` | em reprodução: só essa câmara do bag |
 | | `-h` / `--help` | ajuda |
 | | `USAR_GPU=0` (antes do comando) | força CPU num PC com GPU |

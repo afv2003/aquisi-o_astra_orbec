@@ -67,6 +67,7 @@ services:
       <<: *ros-env
       CAMARAS_ATIVAS: ${CAMARAS_ATIVAS:-}
       TAXA: ${TAXA:-1}
+      TRECHOS_REPRODUCAO: ${TRECHOS_REPRODUCAO:-}
     volumes:
       - ${PASTA_BAG:-./data}:/bag:ro
     command: reprodutor /bag/${BAG:-indicar_BAG}

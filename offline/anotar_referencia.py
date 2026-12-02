@@ -33,7 +33,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import referencia  # noqa: E402
-from va_g05 import geometria, visual  # noqa: E402
+from va_g05 import geometria, registo, visual  # noqa: E402
 
 JANELA = "Referencia - G5"
 LARGURA_PAINEL = 330
@@ -386,6 +386,9 @@ def main():
     ap.add_argument("--semente", type=int, default=1, help="semente da escolha ao acaso (1)")
     ap.add_argument("--intervalo-min", type=float, default=2.0,
                     help="segundos mínimos entre duas imagens da mesma câmara (2)")
+    ap.add_argument("--entre", type=str, default=None,
+                    help="só imagens destas partes do vídeo, em s desde o início da sessão (ex. \"900-940\"; "
+                         "as mesmas do processar_bag.py --trechos)")
     ap.add_argument("--imagem", type=int, default=None, help="começar nesta imagem (1, 2, ...)")
     args = ap.parse_args()
 
@@ -394,7 +397,9 @@ def main():
         if amostra is not None:
             sys.exit(f"Erro: o conjunto '{args.nome}' já existe ({referencia.pasta(args.nome)}); "
                      "para continuar a marcar, corra sem --bag.")
-        amostra = referencia.criar_amostra(args.nome, args.bag, args.n, args.camara, args.semente, args.intervalo_min)
+        janela = registo.ler_trechos_texto(args.entre) if args.entre else None
+        amostra = referencia.criar_amostra(args.nome, args.bag, args.n, args.camara, args.semente, args.intervalo_min,
+                                           janela)
         print(f"Conjunto criado: {referencia.pasta(args.nome)}  ({len(amostra['imagens'])} imagens)")
         referencia.extrair_imagens(amostra)
     elif amostra is None:

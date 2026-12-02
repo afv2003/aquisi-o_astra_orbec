@@ -24,7 +24,9 @@ visualizador usam. Comando "pausa" em /processamento/comando (Espaço no visuali
 Uso (dentro do Docker; o scripts/online.sh trata disto):
   reprodutor <bag.mcap>            reproduz (espera que o processamento esteja pronto)
   reprodutor <bag.mcap> --info     só mostra as câmaras e os trechos (CAMARAS=...)
-Variáveis: TAXA (velocidade, 1 = tempo real; ex.: 0.5 = metade), CAMARAS_ATIVAS (só estas câmaras).
+Variáveis: TAXA (velocidade, 1 = tempo real; ex.: 0.5 = metade), CAMARAS_ATIVAS (só estas câmaras),
+TRECHOS_REPRODUCAO (só estas partes, em s desde o início da sessão, ex. "900-940,1000-": as mesmas do
+processar_bag.py --trechos; dentro dos trechos do bag, sem os intervalos entre eles).
 """
 import array
 import json
@@ -36,6 +38,7 @@ import time
 from pathlib import Path
 
 from . import leitura_bag
+from . import registo
 from . import visual
 
 TOPICO_TRECHOS = "/processamento/trechos"
@@ -148,6 +151,13 @@ def main():
 
     intervalos = ([(t["n"], t["inicio_ns"], t["fim_ns"]) for t in info["trechos"]]
                   or [(None, info["inicio_ns"], info["fim_ns"])])
+    pedidos = os.environ.get("TRECHOS_REPRODUCAO", "").strip()
+    if pedidos:
+        intervalos = recortar(intervalos, registo.ler_trechos_texto(pedidos), info["inicio_ns"])
+        print(f"Só as partes pedidas ({pedidos} s desde o início da sessão): "
+              + (", ".join(f"{(a - info['inicio_ns']) / 1e9:.1f}-{(b - info['inicio_ns']) / 1e9:.1f} s"
+                           + (f" (trecho {n})" if n is not None else "") for n, a, b in intervalos)
+                 or "nenhuma imagem do bag nelas"))
     topico_cam = {t: c for c, t in cams.items()}
     try:
         for n, ini, fim in intervalos:
@@ -180,6 +190,19 @@ def main():
     finally:
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def recortar(intervalos, pedidos, inicio_ns):
+    """As partes dos intervalos [(n, ini_ns, fim_ns)] dentro dos pedidos [(a_s, b_s)] (s desde inicio_ns)."""
+    res = []
+    for n, ini, fim in intervalos:
+        for a, b in pedidos:
+            a_ns = inicio_ns + int(a * 1e9)
+            b_ns = fim if b == float("inf") else inicio_ns + int(b * 1e9)
+            i, f = max(ini, a_ns), min(fim, b_ns)
+            if f > i:
+                res.append((n, i, f))
+    return res
 
 
 def publicar_imagem(pub, ros_msg, tipo):
