@@ -230,13 +230,13 @@ class ResumoOnline(ctk.CTk):
                     partes.append(txt)
                 pares.append((f"Trecho {t['n']}", f"{tempo_txt(t['inicio_s'])}–{tempo_txt(t['fim_s'])}  "
                                                   f"({tempo_txt(t['duracao_s'])})   " + "   ·   ".join(partes)))
-            corpo = linhas_chave_valor(c, pares)
-            for w in corpo.grid_slaves(column=1):
-                w.configure(wraplength=1000)
-            ctk.CTkLabel(c, text="Tempos desde o início da sessão. Só os trechos foram gravados (vídeo original "
-                                 "e deteções); o bag pode ser processado no offline, com estes mesmos trechos "
-                                 "(processar_bag.py).", text_color=TEXTO_3, font=ctk.CTkFont(size=11),
-                         anchor="w", justify="left", wraplength=1100).pack(fill="x", padx=14, pady=(0, 10))
+            linhas_chave_valor(c, pares)            # o valor quebra na largura do cartão
+            nota = ctk.CTkLabel(c, text="Tempos desde o início da sessão. Só os trechos foram gravados (vídeo original "
+                                        "e deteções); o bag pode ser processado no offline, com estes mesmos trechos "
+                                        "(processar_bag.py).", text_color=TEXTO_3, font=ctk.CTkFont(size=11),
+                                anchor="w", justify="left")
+            nota.pack(fill="x", padx=14, pady=(0, 10))
+            gui_comum._quebrar_pela_largura(nota, c, 30)
         if duas and desligadas:
             ctk.CTkLabel(self.corpo, text="Enquanto uma câmara esteve desligada, os veículos por instante "
                                           "contam só a outra.", text_color=TEXTO_3,
