@@ -89,13 +89,34 @@ def cartao(pai, titulo):
 
 
 def linhas_chave_valor(pai, pares):
+    """Pares (chave, valor) em duas colunas; o valor quebra na largura que sobra no cartão (qualquer escala do
+    ecrã e tamanho da janela: o wraplength acompanha a largura do cartão)."""
     corpo = ctk.CTkFrame(pai, fg_color="transparent")
     corpo.pack(fill="x", padx=14, pady=(0, 12))
+    corpo.grid_columnconfigure(1, weight=1)
+    chaves, valores = [], []
     for i, (k, v) in enumerate(pares):
-        ctk.CTkLabel(corpo, text=k, text_color=TEXTO_2, font=ctk.CTkFont(size=12), anchor="w").grid(
-            row=i, column=0, sticky="w", pady=1)
-        ctk.CTkLabel(corpo, text=v, text_color=TEXTO, font=ctk.CTkFont(size=12), anchor="w",
-                     justify="left", wraplength=330).grid(row=i, column=1, sticky="w", padx=(12, 0), pady=1)
+        ck = ctk.CTkLabel(corpo, text=k, text_color=TEXTO_2, font=ctk.CTkFont(size=12), anchor="w")
+        ck.grid(row=i, column=0, sticky="nw", pady=1)
+        cv = ctk.CTkLabel(corpo, text=v, text_color=TEXTO, font=ctk.CTkFont(size=12), anchor="w",
+                          justify="left", wraplength=330)
+        cv.grid(row=i, column=1, sticky="w", padx=(12, 0), pady=1)
+        chaves.append(ck)
+        valores.append(cv)
+    ultimo = [None]
+
+    def ajustar(e):
+        try:
+            esc = ctk.ScalingTracker.get_widget_scaling(corpo)
+        except Exception:
+            esc = 1.0
+        larg_chave = max((w.winfo_width() for w in chaves), default=0)
+        livre = max(120, int((e.width - larg_chave) / esc) - 20)
+        if livre != ultimo[0]:                     # só quando a largura muda (sem voltas de <Configure>)
+            ultimo[0] = livre
+            for w in valores:
+                w.configure(wraplength=livre)
+    corpo.bind("<Configure>", ajustar, add="+")
     return corpo
 
 
@@ -190,8 +211,9 @@ def desenhar_deteccoes(corpo, resumo, modelos):
         ctk.CTkLabel(lin, text=pct(fr), text_color=TEXTO_2, width=40, font=ctk.CTkFont(size=12)).pack(side="left")
     texto = ("% dos instantes em cada gama; em cada instante somam-se as duas câmaras ("
              if duas else "% das imagens em cada gama (") + ", ".join(registo.VEICULOS) + ")"
-    ctk.CTkLabel(c, text=texto, text_color=TEXTO_3, font=ctk.CTkFont(size=11), anchor="w", wraplength=360,
-                 justify="left").pack(fill="x", padx=14, pady=(4, 12))
+    r = ctk.CTkLabel(c, text=texto, text_color=TEXTO_3, font=ctk.CTkFont(size=11), anchor="w", justify="left")
+    r.pack(fill="x", padx=14, pady=(4, 12))
+    _quebrar_pela_largura(r, c, 30)
 
 
 # --------------------------------------------------------------------------- #

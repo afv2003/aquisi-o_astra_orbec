@@ -555,7 +555,7 @@ class TabPercurso(ctk.CTkFrame):
         cams = (f"  ·  câmaras {registo.texto_camaras(self.rep.camaras)}" if self.rep.duas
                 else (f"  ·  câmara {self.rep.camaras[0]}" if len(self.rep.camaras_registo) > 1 else ""))
         ctk.CTkLabel(pai, text=f"{subtitulo}  ·  {t.get('inicio_s', 0):.1f} s a {t.get('fim_s', 0):.1f} s do vídeo{cams}",
-                     text_color=TEXTO_2, anchor="w", wraplength=self.app.px(520 if self.rep.duas else 400),
+                     text_color=TEXTO_2, anchor="w", wraplength=520 if self.rep.duas else 400,
                      justify="left").pack(fill="x", padx=18, pady=(2, 12))
 
     # ---------- ficheiros (trajeto e referências, em separado) ----------
