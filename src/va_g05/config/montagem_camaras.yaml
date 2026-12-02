@@ -101,6 +101,26 @@ aviso_faixa:
   max_inclinacao_linha: 0.25    # inclinação máxima de uma linha em relação ao carro (0,25 = 14 graus)
   validade_linhas_s: 1.5        # uma linha deixa de contar se não for vista há mais do que isto
   suavizacao_linhas: 0.5        # peso da linha nova na média com a anterior (1 = sem suavização)
+  # tipo da linha da própria faixa (tipo_linha.py): LIVRE - PODE MUDAR (tracejada) / NÃO PODE MUDAR (contínua)
+  tipo_linha:
+    x_ini: -2.0             # m; troço da linha (atrás do eixo traseiro) onde se olha para a pintura
+    x_fim: -22.0
+    passo_m: 0.2
+    lado_m: 0.4             # m; o asfalto com que se compara, para cada lado da pintura
+    deslocamento_m: 0.25    # m; (reta) a posição é aproximada: procura-se a pintura até isto para cada lado
+    deslocamento_deteccao_m: 0.1  # m; o mesmo na linha do CLRNet (os pontos estão em cima da pintura)
+    min_comprimento_m: 4.0  # m de linha do CLRNet vista (senão: não se sabe)
+    contraste_min: 25       # níveis de cinzento a mais do que o asfalto dos dois lados: pintado
+    min_pontos: 25          # pontos da linha vistos na imagem (senão: não se sabe)
+    frac_min: 0.2           # menos pintado do que isto: linha não vista ou gasta (não se sabe)
+    frac_continua: 0.8      # pelo menos isto pintado, e um troço pintado >= min_continua_m: contínua
+    min_continua_m: 10.0    # m; mais comprido do que um traço (senão pode ser um traço só, mesmo dos compridos)
+    frac_max_tracejada: 0.7 # tracejada: até isto pintado, 2 ou mais traços de min_traco_m a max_traco_m, intervalo >= min_intervalo_m
+    min_traco_m: 0.6
+    max_traco_m: 6.0        # um troço pintado mais comprido não é um traço (contínua meio tapada: não se sabe)
+    min_intervalo_m: 1.0
+    validade_s: 2.0         # o tipo de cada lado é o mais frequente nos últimos 2 s
+    min_votos: 2
 
 # Aviso de saída de faixa (aviso_saida_faixa.py): a linha da própria faixa de cada lado, vista pelas câmaras.
 aviso_saida_faixa:

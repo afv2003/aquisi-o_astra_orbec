@@ -226,9 +226,37 @@ def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=N
     return res
 
 
+def juntar_tipo(faixa, tipos):
+    """Junta a cada lado o tipo da linha da própria faixa (tipo_linha.py: "continua", "tracejada" ou None)
+    e, num lado LIVRE, se pode mudar: linha tracejada -> True, contínua -> False, sem linha do CLRNet ou
+    tipo desconhecido -> None (não se sabe). Altera e devolve faixa."""
+    for lado, info in (faixa or {}).items():
+        tipo = (tipos or {}).get(lado) if info.get("faixa") == "linhas" else None
+        info["tipo_linha"] = tipo
+        if info.get("estado") == "LIVRE":
+            info["pode_mudar"] = {"tracejada": True, "continua": False}.get(tipo)
+    return faixa
+
+
+def cor(info):
+    """Cor (BGR) de um lado: a do estado; LIVRE com linha contínua (não pode mudar) a laranja."""
+    if info.get("estado") == "LIVRE" and info.get("pode_mudar") is False:
+        return COR["SEM_FAIXA"]
+    return COR.get(info.get("estado"), (140, 140, 140))
+
+
 def texto(info, ascii=False):
     """Texto curto de um lado (para o terminal e o painel; ascii=True para o desenho do OpenCV)."""
     e = info["estado"]
+    if e == "LIVRE" and "pode_mudar" in info:
+        if info["pode_mudar"] is True:
+            return "LIVRE - PODE MUDAR (linha tracejada)"
+        if info["pode_mudar"] is False:
+            return "LIVRE - NAO PODE MUDAR (linha continua)" if ascii else "LIVRE - NÃO PODE MUDAR (linha contínua)"
+        if info.get("faixa") == "linhas":
+            return "LIVRE - tipo de linha desconhecido"
+        return "LIVRE - linha nao vista: nao se sabe se pode mudar" if ascii else \
+            "LIVRE - linha não vista: não se sabe se pode mudar"
     atras = "atras" if ascii else "atrás"
     if e == "OCUPADA":
         partes = []
@@ -263,5 +291,5 @@ def desenhar(img, grelha, avisos, p):
         cantos = info.get("zona")
         if cantos:
             q = np.array([px(x, y) for x, y in cantos], np.int32).reshape(-1, 1, 2)
-            cv2.polylines(img, [q], True, COR.get(info["estado"], (200, 200, 200)), 2, cv2.LINE_AA)
+            cv2.polylines(img, [q], True, cor(info), 2, cv2.LINE_AA)
     return img

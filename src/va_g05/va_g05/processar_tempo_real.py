@@ -591,7 +591,7 @@ def main():
                     if k is not None:
                         t = time.perf_counter()
                         r = decisao_local.atualizar(cam, k, frame.shape[1], frame.shape[0], t_img, mascara_estrada,
-                                                    caixas, linhas_frame)
+                                                    caixas, linhas_frame, frame)   # frame: o tipo das linhas
                         msg_g = no_ros.publicar_grelha(r["grelha"], grelha, montagem.get("frame_carro", "base_link"),
                                                        msg.header.stamp)
                         if gravador.trecho is not None:
