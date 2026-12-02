@@ -68,7 +68,8 @@ parser.add_argument("--registar-tudo", action="store_true",
 parser.add_argument("--pasta-registo", type=str, default=None,
                     help="Pasta onde os registos são guardados (por omissão: data/offline, no repositório)")
 parser.add_argument("--sem-grelha", action="store_true",
-                    help="Não mostrar a grelha local (vista de cima) ao lado do vídeo (tecla G)")
+                    help="Sem grelha local nem avisos (vista de cima e coluna dos avisos ao lado do vídeo, tecla G; "
+                         "e o resumo dos avisos no registo)")
 args = parser.parse_args()
 if args.registar_tudo:
     args.trechos = "0-"
@@ -353,7 +354,7 @@ corrigir = com_calibracao
 # Serve para ver o que o planeador recebe e para afinar a montagem (as linhas da faixa projetadas
 # no chão devem sair paralelas ao carro).
 grelha, mostrar_grelha, decisao_local, resultado = None, False, None, None
-if com_interface and not args.sem_grelha:
+if not args.sem_grelha:          # também sem interface: o resumo dos avisos vai para o registo
     montagem = geometria.carregar_montagem()
     cams_grelha = [c for c in camaras if montagem and c in montagem["camaras"] and calibracao.get(c) is not None]
     if montagem is None:
@@ -361,10 +362,12 @@ if com_interface and not args.sem_grelha:
     elif not cams_grelha:
         print("Grelha local: desligada (nenhuma câmara com posição no montagem_camaras.yaml e calibração)")
     else:
-        decisao_local, mostrar_grelha = decisao.DecisaoLocal(montagem), True
+        decisao_local, mostrar_grelha = decisao.DecisaoLocal(montagem), com_interface
         grelha = decisao_local.grelha
-        print(f"Grelha local e avisos (vista de cima e coluna à direita): câmara{'s' if len(cams_grelha) > 1 else ''} "
-              f"{registo.texto_camaras(cams_grelha)}, config/montagem_camaras.yaml  ·  [G] mostra / esconde")
+        onde = "vista de cima e coluna à direita" if com_interface else "resumo no registo"
+        print(f"Grelha local e avisos ({onde}): câmara{'s' if len(cams_grelha) > 1 else ''} "
+              f"{registo.texto_camaras(cams_grelha)}, config/montagem_camaras.yaml"
+              + ("  ·  [G] mostra / esconde" if com_interface else ""))
 
 janela_nome = "Visualizador OpenCV - Leitura em Tempo Real"
 if com_interface:
@@ -576,10 +579,25 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
         dur = (msg.log_time_ns - inicio_trecho) / 1e9 if inicio_trecho else 0.0
         texto_registo = f"REGISTO  ·  trecho {registador.trecho['n']}  ·  {tempo_txt(dur)}"
 
+    # Grelha local e avisos (decisao.py, os mesmos do online), a partir das deteções desta imagem; o resumo
+    # dos avisos vai para o registo (resumo_avisos.py, no ensaio.json de cada trecho)
+    resultado_img = None
+    if decisao_local is not None:
+        k = (geometria.matriz_intrinseca(calibracao[cam], width, height, bool(corrigida))
+             if cam in grelha.montagem["camaras"] and calibracao.get(cam) is not None else None)
+        if k is not None:
+            cinza_limpa = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)     # sem desenhos: o tipo das linhas
+            resultado = resultado_img = decisao_local.atualizar(
+                cam, k, width, height, msg.log_time_ns, mascara_estrada if ativo["estrada"] else None, caixas,
+                linhas_frame, cinza_limpa)
+            registador.registar_avisos(resultado_img, msg.log_time_ns)
+        for c in camaras:
+            if c not in ativas_online:                     # desligada no online: sem camada
+                decisao_local.remover(c)
+
     if com_interface:
         # Desenho (painel.py, o mesmo do visualizador do online e da reprodução dos registos):
         # estrada por baixo, linhas por cima, objetos por cima de tudo
-        cinza_limpa = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)     # sem desenhos: o tipo das linhas (decisao.py)
         painel.desenhar_deteccoes(frame, caixas, linhas_frame, mascara_estrada)
         limpa_cam[cam] = visual.espelhar(frame).copy()      # no ecrã, espelhada (como um retrovisor)
 
@@ -602,18 +620,8 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
                 "registo": texto_registo if (cam == camaras[-1] or ecra_cam[camaras[-1]] is None
                                              or camaras[-1] not in ativas_online) else None}
         ecra_cam[cam] = painel.compor_espelhada(frame, caixas, info)
-        if decisao_local is not None:
-            # grelha local e avisos (decisao.py, os mesmos do online), a partir das deteções desta imagem
-            k = (geometria.matriz_intrinseca(calibracao[cam], width, height, bool(corrigida))
-                 if cam in grelha.montagem["camaras"] and calibracao.get(cam) is not None else None)
-            if k is not None:
-                resultado = decisao_local.atualizar(cam, k, width, height, msg.log_time_ns,
-                                                    mascara_estrada if ativo["estrada"] else None, caixas, linhas_frame,
-                                                    cinza_limpa)
-                painel.desenhar_alertas(ecra_cam[cam], resultado["colisao"]["objetos"], cam, msg.log_time_ns)
-            for c in camaras:
-                if c not in ativas_online:                     # desligada no online: sem camada
-                    decisao_local.remover(c)
+        if resultado_img is not None:
+            painel.desenhar_alertas(ecra_cam[cam], resultado_img["colisao"]["objetos"], cam, msg.log_time_ns)
         for c in camaras:                 # câmara desligada no online (tecla D): não há vídeo dela aqui
             if c != cam and c not in ativas_online:
                 h_, w_ = ecra_cam[cam].shape[:2]
@@ -658,7 +666,7 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
         chave = {ord('o'): "objetos", ord('l'): "linhas", ord('e'): "estrada"}[key]
         if carregado[chave]:
             ativo[chave] = not ativo[chave]
-    elif key == ord('g') and grelha is not None:
+    elif key == ord('g') and grelha is not None and com_interface:
         mostrar_grelha = not mostrar_grelha
         janela_ajustada = False
     elif key == ord('v') and any(carregado.values()) and com_interface:
@@ -721,7 +729,9 @@ if registador.trechos:
         intervalo = f"{ini:.1f} s a {fim:.1f} s" if ini is not None else ""
         por_cam = (" - " + ", ".join(f"câmara {c}: {n}" for c, n in t.get("imagens_por_camara", {}).items())
                    if duas else "")
-        print(f"  trecho {t['n']}: {intervalo} ({t['imagens']} imagens{por_cam})")
+        av = t.get("avisos") or {}
+        alertas = (f", {len(av.get('eventos') or [])} alertas de nível 2 ou 3" if av else "")
+        print(f"  trecho {t['n']}: {intervalo} ({t['imagens']} imagens{por_cam}{alertas})")
     print(f"  total: {len(registador.trechos)} trecho(s), {n_img} imagens")
     print(f"Para ver ou exportar um trecho: python offline/reproduzir_registo.py \"{pasta_ensaio}\"")
     print("Para ver o resumo e o percurso: python offline/gui_resultados.py")

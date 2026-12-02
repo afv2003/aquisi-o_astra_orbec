@@ -214,7 +214,7 @@ data/                         bags e gravações (não vão para o git)
 | `src/va_g05/va_g05/geometria.py`, `grelha_local.py`, `decisao.py` | imagem ↔ chão e TF das câmaras, grelha local, e a decisão local (a mesma no online e no offline) (5.4) | ambos |
 | `src/va_g05/va_g05/aviso_faixa.py`, `tipo_linha.py`, `aviso_saida_faixa.py`, `aviso_colisao.py`, `seguimento.py` | os três avisos; o tipo da linha (contínua / tracejada); seguimento dos objetos e tempo até contacto (5.4.3 a 5.4.5) | ambos |
 | `src/va_g05/va_g05/painel.py`, `visual.py` | o desenho do ecrã, igual no visualizador, no `processar_bag.py` e na reprodução dos registos | ambos |
-| `src/va_g05/va_g05/leitura_bag.py`, `registo.py`, `gui_comum.py` | leitura dos bags e correção da distorção; formato das deteções e estatísticas; cartões do resumo | ambos |
+| `src/va_g05/va_g05/leitura_bag.py`, `registo.py`, `resumo_avisos.py`, `gui_comum.py` | leitura dos bags e correção da distorção; formato das deteções e estatísticas; resumo dos avisos (estados e alertas com o instante); cartões do resumo | ambos |
 | `src/va_g05/va_g05/caminhos.py` | onde estão a configuração, os modelos e os dados (no Docker e fora dele) | ambos |
 | `src/va_g05/config/camera_astra_5.yaml`, `camera_astra_8.yaml` | calibração de cada câmara (K e D, secção 2) | ambos |
 | `src/va_g05/config/montagem_camaras.yaml` | posição das câmaras no carro, grelha local e parâmetros dos avisos (5.4.2) | ambos |
@@ -516,8 +516,8 @@ A deteção começa com as primeiras imagens; a gravação, só no primeiro trec
 3. **Resumo** (com janela): «Resumo do processamento em tempo real» (em reprodução, «Resumo da reprodução no online»), com o conteúdo da tab Resumo do offline (4.10.1) e o filtro por trecho:
    * **Registo:** **Sessão inteira** (tudo o que foi detetado), **Todos os trechos** (só o gravado; aparece primeiro, se houver trechos) ou **Trecho N**;
    * **Sessão:** câmaras, início, modo, duração, correção, imagens processadas e **deteções por segundo** de cada câmara, períodos com a câmara da direita desligada, a gravação (ficheiro, tamanho, trechos, tempo gravado, formato), o **relógio do PC** (3.12); em reprodução, o bag;
-   * **Modelos:** limiar, dispositivo e tempo médio de cada um, a grelha, a % do tempo em cada estado de cada aviso (por lado) e do planeador, e o tempo total por imagem;
-   * **Linhas e área circulável**, **deteções por categoria** e **veículos**, como no offline; **trechos gravados** (início, fim e duração e, por câmara, imagens gravadas, imagens com deteções e períodos desligada);
+   * **Modelos:** limiar, dispositivo e tempo médio de cada um, a grelha, a % do tempo em cada estado do planeador, e o tempo total por imagem;
+   * **Linhas e área circulável**, **deteções por categoria**, **veículos** e **avisos** (tempo em cada estado e os alertas mais graves, com o instante desde o início da sessão), como no offline (4.10.1); **trechos gravados** (início, fim e duração e, por câmara, imagens gravadas, imagens com deteções e períodos desligada);
    * com duas câmaras, **Ambas**, **Câmara 5** ou **Câmara 8** (com a 8 desligada, os veículos por instante contam só a 5).
 4. **Sem janela (`-i`)**, o resumo é gravado (`resumo_online.json`) mas não mostrado. Para o abrir depois (com a sessão terminada e o `xhost`, na pasta do projeto):
    ```bash
@@ -572,7 +572,7 @@ O bag só existe se houver um trecho com imagens. Começa no arranque da sessão
   * `stamp_ns`: o `header.stamp` da imagem, **que liga a deteção à imagem gravada** em `/camara<N>/image_raw/compressed`;
   * `corrigida`: se as coordenadas (caixas, linhas, contornos) são as da imagem corrigida ou as da original;
   * `estrada_contornos`, `estrada_buracos`: a área circulável (o que o visualizador desenha a verde). Não há `modelos_ativos` (correm sempre os três) e o trecho sabe-se por `/processamento/trechos`.
-* **`resumo_online.json`:** modo, câmaras, modelos, gravação, **relógio do PC**, **trechos** (tempos, imagens e períodos desligada de cada câmara), grelha, avisos e planeador, e as estatísticas do resumo para **Ambas**, **5** e **8**, na sessão (`resumos`) e por filtro (`resumos_por_filtro`: `sessao`, `trechos`, `1`, `2`, ...).
+* **`resumo_online.json`:** modo, câmaras, modelos, gravação, **relógio do PC**, **trechos** (tempos, imagens e períodos desligada de cada câmara), grelha, avisos e planeador (`decisao_local`: imagens em cada estado), o **resumo dos avisos** (`avisos`, por filtro `sessao`, `trechos`, `1`, `2`, ...: estados, alertas por nível e os alertas de nível 2 ou 3 com o instante, `resumo_avisos.py`, o mesmo do `ensaio.json`), e as estatísticas do resumo para **Ambas**, **5** e **8**, na sessão (`resumos`) e por filtro (`resumos_por_filtro`: `sessao`, `trechos`, `1`, `2`, ...).
 * `data/` não vai para o git.
 
 ### 3.10 Do online para o offline: usar a mesma gravação
@@ -912,7 +912,7 @@ data/offline/<viagem>/camaras5e8_<data_hora>/     (duas câmaras; com uma: camar
   | `estrada_contornos`, `estrada_buracos` | contorno da área circulável, para a voltar a desenhar | sim (o visualizador desenha-a) |
 
   Quem só lê os três primeiros campos não é afetado pelos outros. No offline, o instante de cada mensagem é o da imagem; no online, é o do processamento (o da imagem é o `stamp_ns`).
-* **`ensaio.json`**: tudo o que é preciso para refazer os vídeos (bag, câmaras com os tópicos, a calibração e o tamanho da imagem, modelos e limiares, tempos médios, e cada trecho com início, fim e imagens por câmara). É atualizado ao fim de cada trecho, por isso não se perde se o programa parar.
+* **`ensaio.json`**: tudo o que é preciso para refazer os vídeos (bag, câmaras com os tópicos, a calibração e o tamanho da imagem, modelos e limiares, tempos médios, e cada trecho com início, fim e imagens por câmara e o **resumo dos avisos** (`avisos`: imagens em cada estado de cada aviso, alertas por nível e os alertas de nível 2 ou 3 com o instante em s desde o início do bag; `resumo_avisos.py`, mostrado na tab Resumo, 4.10.1). É atualizado ao fim de cada trecho, por isso não se perde se o programa parar. Os avisos correm também sem janela (`-i`); `--sem-grelha` desliga-os.
 * **Tamanho:** ~3 KB por imagem (~300 MB por hora de vídeo de uma câmara, com os três modelos). `data/` não vai para o git.
 
 ### 4.8 Rever ou exportar um trecho (`reproduzir_registo.py`)
@@ -963,6 +963,7 @@ O mesmo resumo do fim do online (3.8): mesmos cálculos e cartões (`registo.py`
 * **Linhas e área circulável:** linhas por imagem e % de imagens sem linhas; área circulável média, mínima e máxima (com **Ambas**, por câmara).
 * **Deteções por categoria (YOLO):** por classe, deteções, média e máximo por imagem, % de imagens e confiança média. São somadas imagem a imagem (um veículo visto em 30 imagens conta 30 vezes).
 * **Veículos por imagem** (com **Ambas**, **por instante**): média, máximo e % em cada gama de cores do mapa. Cada imagem junta-se à da outra câmara mais próxima no tempo (até 0,1 s no offline; no online, até 60% do intervalo entre imagens processadas).
+* **Avisos** (dos trechos escolhidos; os mesmos do online, `resumo_avisos.py`): à esquerda, uma barra com a % das imagens processadas em cada estado de cada aviso (mudança de faixa e saída de faixa por lado; em LIVRE, se a linha deixava mudar; colisão) e os alertas por nível; à direita, os **alertas mais graves** (nível 2 ou 3, no máximo 8) com o **instante** (mm:ss desde o início do bag), o aviso, o lado, o nível, a duração e o estado mais grave. Um alerta junta as imagens seguidas do mesmo aviso e lado (separadas por menos de 1 s). Níveis: mudança de faixa 1 ocupada, 2 no ângulo morto ou com um veículo a aproximar-se; saída de faixa 1 a aproximar, 2 perto, 3 a pisar (+1 com a faixa desse lado ocupada); colisão 1 atenção, 2 aviso, 3 perigo. Registos feitos antes disto (ou com `--sem-grelha`) não têm o resumo dos avisos.
 
 #### 4.10.2 Tab Percurso
 Sem GPS, o vídeo liga-se ao mapa à mão, por trecho:
@@ -998,8 +999,8 @@ As métricas (precisão, recall, F1, IoU) precisam de uma **referência**: o que
 
 ```
  bag(s) ──▶ anotar_referencia.py: escolhe N imagens ao acaso ──▶ marcação à mão ──▶ docs/referencia/<nome>/anotacoes/*.json
-                                   (metade de cada câmara)       (objetos, linhas,
-                                                                  estrada, faixa ao lado)
+                                   (metade de cada câmara)       (objetos, linhas, estrada
+                                                                  e o estado dos 4 avisos)
  metricas_referencia.py: corre o processamento nessas imagens e compara ──▶ docs/referencia/<nome>/metricas.md (tabelas)
                                                                        ──▶ data/referencia/<nome>/*_comparacao.png
 ```
@@ -1011,14 +1012,15 @@ python offline/anotar_referencia.py ref1                                        
 ```
 * **Escolha ao acaso** (não só as imagens "bonitas"): metade de cada câmara, com pelo menos 2 s entre imagens da mesma câmara (`--intervalo-min`); a mesma semente (`--semente`, 1) dá sempre a mesma escolha. Vários bags: `--bag` repetido; uma câmara: `--camara 5`. **50 a 100 imagens** chegam (1 a 2 minutos por imagem).
 * A imagem aparece **corrigida da distorção** (a que os modelos recebem) e **sem as deteções**, para não influenciar a marcação, com as cores do processamento.
-* **Marca-se tudo o que se vê dos três:** o que não for marcado conta como "não existe". Uma imagem inútil (desfocada, tapada) marca-se com **I**.
+* **Marca-se tudo o que se vê dos três:** objetos (**O**), linhas (**L**) e área circulável (**E**); o que não for marcado conta como "não existe". Uma imagem inútil (desfocada, tapada) marca-se com **I**.
+* **E o estado de cada aviso do lado da câmara** (a 5 vê a esquerda, a 8 a direita), nos **menus** do painel à direita (clicar no menu e escolher a opção): mudança de faixa, tipo da linha, saída de faixa e colisão. Um aviso que fique **por marcar** (a vermelho) não entra nas métricas desse aviso. A aproximação (colisão, saída de faixa) não se vê numa imagem parada: **R** mostra a imagem da mesma câmara **~1 s antes** (`<id>_antes.png`, lida do bag com a original), e outra vez **R** volta.
 
 | Modo | Tecla | Rato |
 |---|---|---|
 | **Objetos** | **O**; classe com **1**–**8** (peão, bicicleta, carro, mota, autocarro, camião, semáforo, STOP: as classes do processamento) | arrastar: caixa; botão direito: apagar a caixa |
 | **Linhas** | **L**; **Enter** termina a linha | clique: ponto; botão direito: termina a linha (ou apaga a linha debaixo do rato) |
 | **Estrada** (área circulável) | **E**; **Enter** fecha o polígono; **B** troca para "buraco" (tira área: por baixo de um veículo, um passeio dentro) | clique: vértice; botão direito: fecha (ou apaga o polígono debaixo do rato) |
-| **Faixa ao lado** | **F** muda o estado: por marcar → LIVRE → OCUPADA (veículo na faixa ao lado, do ângulo morto até ~20 m atrás) → SEM_FAIXA | — |
+| **Avisos** (lado da câmara) | **F** mudança de faixa (LIVRE / OCUPADA: veículo na faixa ao lado, do ângulo morto até ~20 m atrás / SEM_FAIXA), **T** tipo da linha da própria faixa (TRACEJADA: pode mudar / CONTINUA / NAO_VISIVEL), **S** saída de faixa (OK / A_APROXIMAR / PERTO: a menos de 0,3 m / A_PISAR / SEM_LINHA), **C** colisão (LIVRE / ATENCAO: veículo atrás, colado / AVISO: chega em 3 s ou menos / PERIGO: 1,5 s ou menos, ou muito perto); cada tecla passa à opção seguinte; **R** imagem ~1 s antes | clique no menu e na opção |
 | Geral | **N** / **Espaço** guardar e seguinte, **P** anterior, **G** a seguinte por marcar, **Z** desfazer, **V** ver/esconder a marcação, **I** ignorar a imagem, **Q** sair | — |
 
 Cada imagem fica em `docs/referencia/<nome>/anotacoes/<câmara>_<stamp_ns>.json`, no **formato das deteções** (`objetos`, `linhas`, `estrada_contornos`), nas coordenadas da imagem corrigida; o `amostra.json` guarda os bags, a calibração e as imagens escolhidas. As imagens ficam em `data/referencia/<nome>/` (fora do git) e voltam a ser lidas dos bags se faltarem.
@@ -1028,19 +1030,22 @@ Cada imagem fica em `docs/referencia/<nome>/anotacoes/<câmara>_<stamp_ns>.json`
 python offline/metricas_referencia.py ref1                 # tabelas + imagens de comparação
 python offline/metricas_referencia.py ref1 --figuras 3     # e copia 3 comparações para docs/img (para o README e o relatório)
 ```
-Em cada imagem marcada corre o **processamento do `processar_bag.py`** com as opções por omissão (correção, YOLO com as classes de estrada e confiança 0,25, CLRNet, YOLOP) e, para a faixa ao lado, a decisão local (`decisao.py`) só com essa imagem. Depois compara:
+Em cada imagem marcada corre o **processamento do `processar_bag.py`** com as opções por omissão (correção, YOLO com as classes de estrada e confiança 0,25, CLRNet, YOLOP) e, para os avisos, a decisão local (`decisao.py`). Os avisos dependem do que veio antes (objetos seguidos e tempo até contacto, memória da faixa ocupada, tipo da linha, aproximação à linha): a decisão passa primeiro pelas imagens **das duas câmaras dos 2 s antes** (lidas do bag; `--contexto-s`, 0 = só a imagem marcada) e só depois pela imagem marcada, como no vídeo. Depois compara:
 
 | Deteção | Correspondência | Métricas |
 |---|---|---|
 | Objetos | caixa com **IoU ≥ 0,5** com uma caixa marcada da mesma classe (cada caixa marcada só conta uma vez) | precisão, recall e F1 por classe e no total; por categoria (veículo, peão, bicicleta, sinalização); **classificação**: das caixas encontradas, a % com a classe certa, e as trocas mais comuns |
 | Linhas | como no **CULane**: cada linha desenhada com 30 px de largura (numa imagem de 1640 px; ~12 px a 640 px), a mesma linha se o IoU for **≥ 0,5** | precisão, recall e F1 (total e por câmara) |
 | Estrada | píxel a píxel | IoU, precisão e recall (soma de todas as imagens) e IoU médio por imagem |
-| Faixa ao lado | estado do aviso de mudança de faixa do lado da câmara | matriz de confusão, acerto, e precisão / recall de OCUPADA |
+| Mudança de faixa | estado do lado da câmara | matriz de confusão, acerto, e precisão / recall do alerta (OCUPADA) |
+| Tipo de linha | o tipo da linha da própria faixa desse lado (no processamento, NAO_VISIVEL = não se sabe) | matriz, acerto, precisão / recall de TRACEJADA (um "pode mudar" errado é o erro perigoso) |
+| Saída de faixa | estado do lado da câmara | matriz, acerto, precisão / recall do alerta (A_APROXIMAR, PERTO ou A_PISAR) |
+| Colisão | o nível mais grave dos objetos **desta câmara** | matriz, acerto, precisão / recall do alerta (AVISO ou PERIGO) |
 
 Os resultados vão para `docs/referencia/<nome>/metricas.md` (tabelas prontas para a secção Resultados e o relatório) e `metricas.json`; as imagens, para `data/referencia/<nome>/` (`<id>_original.png`, `<id>_referencia.png`, `<id>_processamento.png` e as três lado a lado em `<id>_comparacao.png`). `--figuras N` copia para `docs/img/` as N com mais desacordo nos objetos.
 
 * **No git:** `docs/referencia/<nome>/` (poucos KB; qualquer pessoa pode recalcular os números) e as figuras usadas em `docs/img/`; não as imagens de `data/referencia/` nem os bags.
-* **Interpretação:** os modelos foram treinados com câmaras viradas para a frente (secção 5): espera-se pior nas laterais, sobretudo nas linhas e na estrada. A faixa ao lado avalia-se com uma só imagem (sem seguimento, por isso sem "aproxima-se"); marque OCUPADA só até 20 m atrás, senão conta como erro do processamento.
+* **Interpretação:** os modelos foram treinados com câmaras viradas para a frente (secção 5): espera-se pior nas laterais, sobretudo nas linhas e na estrada. Marque OCUPADA só até 20 m atrás, senão conta como erro do processamento. A marcação dos avisos é uma estimativa a olho (distâncias de 0,3 m e tempos até contacto não se medem numa imagem): os erros de um nível (PERTO / A_PISAR, AVISO / PERIGO) pesam menos do que os de alerta / sem alerta, que é o que a precisão e o recall do alerta medem. Bags gravados a poucas imagens por segundo dão pouco contexto (o tipo da linha precisa de 2 imagens em 2 s).
 
 ## 5. Modelos de deteção (comuns aos dois modos)
 
@@ -1395,7 +1400,7 @@ Um objeto que se afasta ou mantém a distância não tem TTC (com o carro a anda
 
 #### 5.4.7 Onde aparece
 * **Online:** a grelha e os três avisos a cada imagem processada e o TF no arranque; o terminal mostra cada mudança de estado (`[01:12.4] Mudança de faixa (esquerda): OCUPADA (a 10 m atrás)`, `[01:15.0] Colisão: AVISO (car atrás, TTC 2.3 s)`). O visualizador (3.7) mostra a vista de cima e a coluna **Avisos**; o RViz (3.13), a grelha, o TF e o caminho do A\*. Nos trechos, tudo fica no bag (3.9); o resumo dá a % do tempo em cada estado de cada aviso e do planeador.
-* **Offline** (4.4): a mesma grelha e os mesmos avisos (`decisao.py`), com o desenho do visualizador (sem o planeador); **G** mostra/esconde, `--sem-grelha` desliga. Não vão para o registo (recalculam-se). Como processa todas as imagens, o seguimento e o TTC funcionam melhor do que no online em CPU.
+* **Offline** (4.4): a mesma grelha e os mesmos avisos (`decisao.py`), com o desenho do visualizador (sem o planeador); **G** mostra/esconde, `--sem-grelha` desliga. A grelha não vai para o registo (recalcula-se); dos avisos vai o resumo de cada trecho (`ensaio.json`, 4.6), também sem janela. Como processa todas as imagens, o seguimento e o TTC funcionam melhor do que no online em CPU.
 * **Relatório e apresentação:** `tools/figura_bag.py` (3.13).
 * **Vista de cima:** frente do carro para cima; cinzento = desconhecido, claro = livre, vermelho escuro = ocupado; o carro a verde, as câmaras a laranja, as linhas da faixa a amarelo, as zonas da faixa ao lado na cor do aviso (verde LIVRE, vermelho OCUPADA, laranja SEM FAIXA, cinzento SEM INFORMAÇÃO), os objetos seguidos como pontos (com o TTC) e a distância em x (m) à esquerda.
 
@@ -1509,7 +1514,7 @@ Antes: o `venv` ativado (4.3); o `processar_bag.py` precisa do bag (4.2); os out
 | | `--sem-interface` | sem janela, o mais depressa possível; teclas no terminal |
 | | `--trechos "10-20,35.5-50,60-"` | regista só estes trechos (s desde o início da sessão; sem a opção: os do online) |
 | | `--registar-tudo` | regista todas as imagens do bag, num só trecho (= `--trechos 0-`) |
-| | `--sem-grelha` | sem a grelha local (vista de cima) ao lado do vídeo (5.4) |
+| | `--sem-grelha` | sem a grelha local (vista de cima) ao lado do vídeo nem os avisos (nem o seu resumo no registo) (5.4) |
 | | `--pasta-registo <pasta>` | onde guardar os registos (`data/offline`, no repositório) |
 | `python offline/reproduzir_registo.py` (4.8) | (sem argumentos) | lista os registos |
 | | `<pasta do ensaio>` | mostra todos os trechos do registo |
