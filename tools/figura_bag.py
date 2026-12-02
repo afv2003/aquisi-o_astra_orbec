@@ -7,6 +7,7 @@ grelha de um LiDAR, os avisos das câmaras laterais.
     (no venv do offline, com o requirements.txt; num venv que já existia: pip install matplotlib)
     python tools/figura_bag.py data/g05_camaras_<data_hora>
     python tools/figura_bag.py data/g05_camaras_<data_hora> --gif docs/img/demo.gif
+    python tools/figura_bag.py data/g05_camaras_<data_hora> --mp4 docs/img/demo.mp4   (vídeo para a apresentação)
     python tools/figura_bag.py data/g05_camaras_<data_hora> --instantes 4 --saida docs/img
     python tools/figura_bag.py data/g05_reproducao_<bag>_<data_hora>            uma reprodução no Docker
     python tools/figura_bag.py data/offline/<bag>/<ensaio>                        um ensaio do offline
@@ -23,7 +24,10 @@ Gera, em --saida (por omissão docs/img/), com o nome do bag (ou do ensaio):
                         câmara (e, no online, a latência: da chegada da imagem à publicação dos avisos)
   <bag>_instantes.png   o ecrã do online (câmaras com as deteções, vista de cima e coluna dos avisos) em
                         alguns instantes, escolhidos pelos avisos mais graves
-  --gif <ficheiro>      o mesmo ecrã animado, ao longo dos trechos
+  --gif <ficheiro>      o mesmo ecrã animado, ao longo dos trechos (leve, 4 imagens/s, 960 px)
+  --mp4 <ficheiro>      o mesmo ecrã em vídeo H.264, fluido (30 imagens/s), ao ritmo real e em tamanho real
+                        (até 1920 px); os intervalos entre trechos são saltados. Precisa do imageio-ffmpeg
+                        (no requirements.txt); sem ele, grava em MPEG-4 pelo OpenCV (pode não abrir no PowerPoint)
 e escreve no terminal tabelas (Markdown) de métricas para o README: frequência dos tópicos, imagens
 processadas por segundo, tempo e latência de cada imagem e percentagem do tempo em cada estado de cada aviso.
 
@@ -386,7 +390,7 @@ def gravidade(e):
     return p
 
 
-def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif):
+def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif, mp4=None):
     cams = fonte.cams
     camaras = visual.ordenar_camaras(cams)
     topico_cam = {t: c for c, t in cams.items()}
@@ -405,6 +409,8 @@ def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif):
         g = gravidade(e)
         if len(candidatos) < 40 or g > candidatos[-1][0]:
             candidatos = sorted(candidatos + [(g, t_s, img)], key=lambda c: -c[0])[:40]   # só os melhores
+        if mp4 is not None:
+            mp4.escrever(img, t_s)
         if gif and (t_gif is None or t_s - t_gif >= 1.0 / fps_gif or t_s < t_gif):
             t_gif = t_s
             esc = largura_gif / img.shape[1]
@@ -417,6 +423,92 @@ def ecras(fonte, grupo, instantes, gif, largura_gif, fps_gif):
         if len(escolhidos) == instantes:
             break
     return sorted(escolhidos, key=lambda c: c[1]), quadros
+
+
+class GravadorMP4:
+    """Vídeo do ecrã ao ritmo real: em cada instante t (de 1/fps em 1/fps) fica o ecrã mais recente.
+    Um salto de mais de 1 s (intervalo entre trechos) não é preenchido: o vídeo passa ao trecho seguinte.
+    O tamanho do vídeo é o maior ecrã do primeiro segundo (antes de chegar a grelha, o ecrã pode ainda não
+    ter a vista de cima); os ecrãs mais pequenos são completados com o fundo, sem os deformar."""
+    FUNDO = (12, 12, 12)
+
+    def __init__(self, destino, fps=30.0, largura_max=1920):
+        self.destino, self.fps, self.largura_max = Path(destino), fps, largura_max
+        self.t_prox = self.t_ult = None
+        self.tamanho = self.escritor = self.cv_escritor = None
+        self.n = 0
+        self.espera = []                                     # o primeiro segundo, antes de abrir o vídeo
+
+    def _abrir(self):
+        h = max(i.shape[0] for i in self.espera)
+        w = max(i.shape[1] for i in self.espera)
+        self.base = (w, h)
+        if self.largura_max and w > self.largura_max:
+            h, w = int(round(h * self.largura_max / w)), self.largura_max
+        self.tamanho = (w - w % 2, h - h % 2)               # H.264 (yuv420p) pede dimensões pares
+        self.destino.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            import imageio_ffmpeg
+            self.escritor = imageio_ffmpeg.write_frames(
+                str(self.destino), self.tamanho, fps=self.fps, codec="libx264", quality=None,
+                macro_block_size=2, output_params=["-crf", "18", "-preset", "medium", "-movflags", "+faststart"])
+            self.escritor.send(None)
+            self.formato = "H.264"
+        except ImportError:
+            print("Aviso: sem o imageio-ffmpeg (pip install imageio-ffmpeg), o MP4 é gravado em MPEG-4 pelo "
+                  "OpenCV: abre no VLC, mas pode não abrir no PowerPoint.")
+            self.cv_escritor = cv2.VideoWriter(str(self.destino), cv2.VideoWriter_fourcc(*"mp4v"), self.fps,
+                                               self.tamanho)
+            self.formato = "MPEG-4"
+
+    def _quadro(self, img):
+        if self.tamanho is None:
+            self.espera.append(img)
+            if len(self.espera) < self.fps:
+                return
+            self._abrir()
+            espera, self.espera = self.espera, []
+            for i in espera:
+                self._quadro(i)
+            return
+        h, w = img.shape[:2]
+        if (w, h) != self.base:
+            if w <= self.base[0] and h <= self.base[1]:      # mais pequeno: completa com o fundo
+                img = cv2.copyMakeBorder(img, 0, self.base[1] - h, 0, self.base[0] - w, cv2.BORDER_CONSTANT,
+                                         value=self.FUNDO)
+            else:
+                img = cv2.resize(img, self.base, interpolation=cv2.INTER_AREA)
+        if (img.shape[1], img.shape[0]) != self.tamanho:
+            img = cv2.resize(img, self.tamanho, interpolation=cv2.INTER_AREA)
+        if self.escritor is not None:
+            self.escritor.send(np.ascontiguousarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB)))
+        else:
+            self.cv_escritor.write(img)
+        self.n += 1
+
+    def escrever(self, img, t_s):
+        if self.t_prox is None or t_s - self.t_ult > 1.0 or t_s < self.t_ult:
+            self.t_prox = t_s                                # início, ou trecho seguinte
+        self.t_ult = t_s
+        while self.t_prox <= t_s + 1e-6:
+            self._quadro(img)
+            self.t_prox += 1.0 / self.fps
+
+    def fechar(self):
+        if self.tamanho is None and self.espera:             # menos de um segundo de vídeo
+            self._abrir()
+            espera, self.espera = self.espera, []
+            for i in espera:
+                self._quadro(i)
+        if self.escritor is not None:
+            self.escritor.close()
+        if self.cv_escritor is not None:
+            self.cv_escritor.release()
+        if self.n:
+            print(f"MP4: {self.destino} ({self.formato}, {self.tamanho[0]}x{self.tamanho[1]}, "
+                  f"{self.n / self.fps:.1f} s a {self.fps:g} imagens/s)")
+        else:
+            print("Sem ecrãs para o MP4.")
 
 
 def guardar_instantes(escolhidos, destino):
@@ -484,6 +576,11 @@ def main():
     ap.add_argument("--gif", default=None, help="ficheiro do GIF animado (ex.: docs/img/demo.gif)")
     ap.add_argument("--largura-gif", type=int, default=960, help="largura do GIF em píxeis (960)")
     ap.add_argument("--fps-gif", type=float, default=4.0, help="imagens por segundo no GIF (4)")
+    ap.add_argument("--mp4", default=None, help="ficheiro do vídeo MP4 do ecrã, fluido e ao ritmo real "
+                                                "(ex.: docs/img/demo.mp4)")
+    ap.add_argument("--fps-mp4", type=float, default=30.0, help="imagens por segundo no MP4 (30)")
+    ap.add_argument("--largura-mp4", type=int, default=1920, help="largura máxima do MP4 em píxeis (1920; "
+                                                                   "0 = tamanho real)")
     a = ap.parse_args()
     fonte = Fonte(a.bag, a.video)
     saida = Path(a.saida)
@@ -494,8 +591,15 @@ def main():
     tempos = ler_tempos(fonte)
     figura_tempos(tempos, trechos, saida / f"{nome}_frequencia.png", f"Frequência e tempo de cada imagem: {nome}",
                   fonte.tipo)
+    if fonte.video is None and a.mp4:
+        print("Sem as imagens (bag original): não há MP4 (indique o bag com --video).")
     if fonte.video is not None:
-        escolhidos, quadros = ecras(fonte, a.grupo, a.instantes, a.gif, a.largura_gif, a.fps_gif)
+        mp4 = GravadorMP4(a.mp4, a.fps_mp4, a.largura_mp4) if a.mp4 else None
+        try:
+            escolhidos, quadros = ecras(fonte, a.grupo, a.instantes, a.gif, a.largura_gif, a.fps_gif, mp4)
+        finally:
+            if mp4 is not None:
+                mp4.fechar()
         guardar_instantes(escolhidos, saida / f"{nome}_instantes.png")
         if a.gif:
             Path(a.gif).parent.mkdir(parents=True, exist_ok=True)
