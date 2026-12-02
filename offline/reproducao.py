@@ -15,8 +15,16 @@ registada ("intervalos_por_camara"); fora deles, o lado dessa câmara aparece es
 O mesmo acontece num registo feito a partir de um bag do online (gravado só nos trechos): os trechos
 são os do online ("origem": "online") e, se uma câmara foi desligada no online (tecla D) durante parte
 de um trecho, o vídeo dela só existe nos intervalos em que esteve ligada.
+
+Com decisao=True (reproduzir_registo.py), o ecrã fica completo, como no processar_bag.py: à direita das
+câmaras, a vista de cima (grelha local) e a coluna dos avisos, e nas câmaras os objetos com aviso de
+colisão destacados. A grelha e os avisos são os registados (deteccoes.mcap, tópicos /<grupo>/grelha_local
+e /<grupo>/aviso_*), lidos ao mesmo ritmo das imagens; um registo sem eles (--sem-grelha, ou anterior
+à decisão local) mostra só as câmaras.
 """
 from pathlib import Path
+
+import numpy as np
 
 from va_g05 import leitura_bag
 from va_g05 import painel
@@ -31,7 +39,7 @@ class ErroRegisto(Exception):
 
 
 class Reproducao:
-    def __init__(self, pasta_ensaio, bag=None, camaras=None):
+    def __init__(self, pasta_ensaio, bag=None, camaras=None, decisao=False):
         self.pasta = registo.pasta_do_ensaio(pasta_ensaio)
         self.ensaio = registo.ler_ensaio(self.pasta)
         if self.ensaio is None:
@@ -93,6 +101,87 @@ class Reproducao:
         modelos = self.ensaio.get("modelos", {})
         self.nome_modelo = {k: modelos.get(k, {}).get("nome", k) for k in MODELOS}
         self.carregado = {k: bool(modelos.get(k, {}).get("carregado", True)) for k in MODELOS}
+        self.decisao = self._preparar_decisao() if decisao else None
+
+    # ------------------------------------------------------------------ decisão local (grelha e avisos)
+    def _preparar_decisao(self):
+        """A grelha e os avisos registados, se o registo os tiver (senão None: só as câmaras)."""
+        from va_g05 import aviso_faixa, geometria, grelha_local
+        montagem = geometria.carregar_montagem()
+        if not montagem:
+            return None
+        grupo = montagem.get("grupo", "g05")
+        ficheiro = self.pasta / self.ensaio.get("ficheiro_deteccoes", "deteccoes.mcap")
+        topicos = [f"/{grupo}/{n}" for n in ("grelha_local", "aviso_faixa", "aviso_saida_faixa", "aviso_colisao")]
+        try:
+            from mcap.reader import make_reader
+            with open(ficheiro, "rb") as f:
+                canais = {c.topic for c in make_reader(f).get_summary().channels.values()}
+        except Exception:
+            canais = set()
+        if not canais & set(topicos):
+            return None
+        calib = {c: leitura_bag.calibracao_de_dict(self.info_camaras[c]["calibracao"]) for c in self.camaras
+                 if self.info_camaras[c].get("calibracao")}
+        return {"grupo": grupo, "ficheiro": ficheiro, "topicos": topicos, "indice": leitura_bag.bag_tem_indice(ficheiro),
+                "montagem": montagem, "grelha": grelha_local.GrelhaLocal(montagem), "lados": aviso_faixa.LADOS,
+                "p_faixa": aviso_faixa.parametros(montagem), "calib": calib, "geometria": geometria}
+
+    def _estado_decisao(self, trecho):
+        """Estado da decisão ao longo do trecho: devolve (estado, avancar), em que avancar(t_ns) lê as
+        mensagens registadas até t_ns (as do offline têm o instante da imagem)."""
+        import json
+        d = self.decisao
+        g0 = d["grelha"]
+        estado = {"grelha": np.full((g0.altura, g0.largura), -1, dtype=np.int8), "faixa": None, "saida": None,
+                  "colisao": None, "linhas_chao": {}, "geos": {}}
+        msgs = leitura_bag.ler_mensagens(d["ficheiro"], d["topicos"], d["indice"], trecho["inicio_ns"],
+                                         trecho["fim_ns"])
+        pendente = [next(msgs, None)]
+
+        def avancar(t_ns):
+            m = pendente[0]
+            while m is not None and m.log_time_ns <= t_ns:
+                top = m.channel.topic
+                if top.endswith("/grelha_local"):
+                    g = m.ros_msg
+                    a = np.asarray(g.data, dtype=np.int8)
+                    if a.size == g0.altura * g0.largura:
+                        estado["grelha"] = a.reshape(g0.altura, g0.largura)
+                else:
+                    try:
+                        j = json.loads(m.ros_msg.data)
+                    except ValueError:
+                        j = None
+                    if j is not None:
+                        if top.endswith("/aviso_faixa"):
+                            estado["faixa"] = {k: v for k, v in j.items() if k in d["lados"]}
+                        elif top.endswith("/aviso_saida_faixa"):
+                            estado["saida"] = j
+                        elif top.endswith("/aviso_colisao"):
+                            estado["colisao"] = j
+                m = next(msgs, None)
+            pendente[0] = m
+        return estado, avancar
+
+    def _linhas_no_chao(self, estado, cam, dados, w, h):
+        """Linhas desta câmara projetadas no chão (para a vista de cima), como no processar_bag.py."""
+        d = self.decisao
+        if cam not in d["calib"] or cam not in d["montagem"].get("camaras", {}):
+            return
+        _, linhas, _ = painel.deteccoes_de_json(dados, w, h)
+        k = d["geometria"].matriz_intrinseca(d["calib"][cam], w, h, self._corrigida(dados, cam))
+        estado["linhas_chao"][cam] = d["grelha"].linhas_no_chao(cam, k, linhas)
+        estado["geos"][cam] = d["grelha"].geometria(cam, k)[0]
+
+    def _com_decisao(self, ecra, estado):
+        """Ecrã completo: câmaras | vista de cima | avisos (o planeador A* não corre no offline)."""
+        d = self.decisao
+        vista = painel.vista_de_cima(d["grelha"], estado["grelha"], ecra.shape[0], estado["linhas_chao"],
+                                     estado["geos"], estado["faixa"], d["p_faixa"], "grelha local (vista de cima)",
+                                     estado["colisao"])
+        quadro = painel.quadro_avisos(ecra.shape[0], estado["faixa"], estado["saida"], estado["colisao"], None)
+        return visual.lado_a_lado([ecra, vista, quadro])
 
     @property
     def duas(self):
@@ -150,6 +239,11 @@ class Reproducao:
         principal = self.camara_principal(trecho)
         ultima = {c: None for c in self.camaras}
         dados_cam = {}
+        dec = self._estado_decisao(trecho) if (self.decisao and desenhar) else None
+
+        def ecra(t_ns):
+            e = self.juntar(ultima, trecho, t_ns)
+            return self._com_decisao(e, dec[0]) if dec else e
         for msg in leitura_bag.ler_mensagens(self.bag, list(self.topico.values()), self.indice_ok,
                                              trecho["inicio_ns"], trecho["fim_ns"]):
             cam = self.camara_do_topico.get(msg.channel.topic)
@@ -164,17 +258,27 @@ class Reproducao:
                 ultima[cam] = self._sem_registo(trecho, cam, msg.log_time_ns, w, h)
                 dados_cam.pop(cam, None)
                 if cam == principal:
-                    yield msg.log_time_ns, self.juntar(ultima, trecho, msg.log_time_ns), dict(dados_cam)
+                    if dec:
+                        dec[1](msg.log_time_ns)
+                    yield msg.log_time_ns, ecra(msg.log_time_ns), dict(dados_cam)
                 continue
             dados = self.deteccoes[cam].get(msg.log_time_ns)
             dados_cam[cam] = dados
             if desenhar:
                 ultima[cam] = self.desenhar(frame, dados, trecho, msg.log_time_ns, cam)
+                if dec:
+                    dec[1](msg.log_time_ns)                  # grelha e avisos até esta imagem
+                    colisao = dec[0]["colisao"]
+                    if colisao:
+                        painel.desenhar_alertas(ultima[cam], colisao.get("objetos", []), cam, msg.log_time_ns)
+                    if dados:
+                        h, w = frame.shape[:2]
+                        self._linhas_no_chao(dec[0], cam, dados, w, h)
             else:
                 ultima[cam] = self.corrigir(frame, dados, cam)
             if cam != principal:
                 continue
-            yield msg.log_time_ns, self.juntar(ultima, trecho, msg.log_time_ns), dict(dados_cam)
+            yield msg.log_time_ns, ecra(msg.log_time_ns), dict(dados_cam)
 
     def _sem_registo(self, trecho, cam, t_ns, w, h):
         """Lado escuro de uma câmara que não foi registada neste instante (registo juntado, ou câmara
