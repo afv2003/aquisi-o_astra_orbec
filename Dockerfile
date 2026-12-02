@@ -33,11 +33,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Python do G5 num ambiente virtual (OpenCV, onnxruntime, mcap, ...), no PATH; vê também o ROS
 # (PYTHONPATH do setup.bash). Ignora as linhas onnxruntime* do requirements.txt (usa ONNX_PKG), o
-# tkintermapview (o mapa é só da janela de resultados do offline) e o matplotlib (só do tools/figura_bag.py)
+# tkintermapview (o mapa é só da janela de resultados do offline) e o matplotlib e o imageio-ffmpeg (só do tools/figura_bag.py)
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements.txt /tmp/
-RUN grep -Ev '^[[:space:]]*(onnxruntime|tkintermapview|matplotlib)' /tmp/requirements.txt > /tmp/req_base.txt \
+RUN grep -Ev '^[[:space:]]*(onnxruntime|tkintermapview|matplotlib|imageio-ffmpeg)' /tmp/requirements.txt > /tmp/req_base.txt \
     && pip install --no-cache-dir -r /tmp/req_base.txt "${ONNX_PKG}" pytest
 
 # Workspace ROS 2: os pacotes comuns (va_planeamento e va_manobras, sem alterações) e o do grupo (va_g05).

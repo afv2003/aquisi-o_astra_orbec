@@ -663,8 +663,9 @@ O `header.stamp` de cada imagem vem do relógio do PC: um relógio errado desali
   ```bash
   python tools/figura_bag.py data/g05_camaras_<data_hora>                                # figuras em docs/img/
   python tools/figura_bag.py data/g05_camaras_<data_hora> --gif docs/img/demo.gif         # e um GIF
+python tools/figura_bag.py data/g05_camaras_<data_hora> --mp4 docs/img/demo.mp4         # e um vídeo MP4 (apresentação)
   ```
-  Gera `<bag>_avisos.png` (o estado de cada aviso ao longo do tempo), `<bag>_frequencia.png` (imagens por segundo, tempo e latência de cada imagem), `<bag>_instantes.png` (o ecrã nos instantes mais graves) e, com `--gif`, o ecrã animado; no terminal, tabelas Markdown (mensagens por segundo, tempos, % em cada estado). Lê também uma **reprodução gravada** (3.11) ou um **ensaio do offline** (4.7, com as imagens do bag original; `--video <bag>` para o indicar):
+  Gera `<bag>_avisos.png` (o estado de cada aviso ao longo do tempo), `<bag>_frequencia.png` (imagens por segundo, tempo e latência de cada imagem), `<bag>_instantes.png` (o ecrã nos instantes mais graves) e o ecrã animado: com `--gif`, um GIF leve (4 imagens/s, 960 px); com `--mp4`, um vídeo H.264 fluido (30 imagens/s), ao ritmo real e em tamanho real, que abre no PowerPoint (os intervalos entre trechos são saltados); no terminal, tabelas Markdown (mensagens por segundo, tempos, % em cada estado). Lê também uma **reprodução gravada** (3.11) ou um **ensaio do offline** (4.7, com as imagens do bag original; `--video <bag>` para o indicar):
   ```bash
   python tools/figura_bag.py data/g05_reproducao_<bag>_<data_hora>
   python tools/figura_bag.py data/offline/<bag>/<ensaio>
@@ -790,7 +791,7 @@ Uma cópia pode estragar um bag sem aviso (o tamanho fica certo, mas há blocos 
 4. Ponha a pasta da sessão em `data/` (é aí que os scripts procuram o bag).
 
 ### 4.3 Preparar o `venv` (apenas na 1.ª vez)
-Um `venv` por sistema. O `requirements.txt` instala `opencv-python`, `numpy`, `mcap-ros2-support`, `pyyaml`, `pillow`, `customtkinter`, `tkintermapview`, `matplotlib` e o `onnxruntime`.
+Um `venv` por sistema. O `requirements.txt` instala `opencv-python`, `numpy`, `mcap-ros2-support`, `pyyaml`, `pillow`, `customtkinter`, `tkintermapview`, `matplotlib`, `imageio-ffmpeg` (vídeo MP4) e o `onnxruntime`.
 
 **Linux / macOS:**
 ```bash
@@ -1388,7 +1389,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 | `python offline/resumo_online.py <sessão>` (3.8) | — |
 | `python offline/anotar_referencia.py <nome>` (4.11) | `--bag <.mcap>` (repetível; sem ele, continua a marcar); `--n` (60); `--camara 5\|8`; `--semente` (1); `--intervalo-min` (2 s); `--entre "a-b"`; `--imagem N` |
 | `python offline/metricas_referencia.py <nome>` (4.11) | `--figuras N`; `--sem-imagens`; `--juntar A B ...`; `--contexto-s` (2) |
-| `python tools/figura_bag.py <sessão, .mcap ou ensaio>` (3.13) | `--gif <ficheiro>`, `--instantes N`, `--saida <pasta>`, `--largura-gif`, `--fps-gif`, `--video <bag>` |
+| `python tools/figura_bag.py <sessão, .mcap ou ensaio>` (3.13) | `--gif <ficheiro>`, `--largura-gif` (960), `--fps-gif` (4); `--mp4 <ficheiro>`, `--largura-mp4` (até 1920), `--fps-mp4` (30); `--instantes N`, `--saida <pasta>`, `--video <bag>` |
 | `python tools/comparar_modos.py <sessão do online> <ensaio do offline>` (3.13) | `--saida <pasta>` |
 
 **Modo online (Linux, Docker)**
