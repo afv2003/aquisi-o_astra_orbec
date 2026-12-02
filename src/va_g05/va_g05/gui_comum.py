@@ -4,8 +4,9 @@ gui_comum.py - Partes comuns às janelas de resultados.
 
 Usado pelo gui_resultados.py (offline: tab Resumo) e pelo resumo_online.py (resumo no fim do
 processamento em tempo real), para os dois calcularem e mostrarem o resumo das deteções da mesma
-forma: cores, gamas de veículos, cartões e os três cartões das deteções (linhas e área circulável,
-deteções por categoria e veículos).
+forma: cores, gamas de veículos, cartões, os três cartões das deteções (linhas e área circulável,
+deteções por categoria e veículos) e o cartão dos avisos (resumo_avisos.py: tempo em cada estado e os
+alertas mais graves, com o instante).
 
 Só precisa do customtkinter (o mapa, tkintermapview, é só do gui_resultados.py).
 """
@@ -190,3 +191,131 @@ def desenhar_deteccoes(corpo, resumo, modelos):
              if duas else "% das imagens em cada gama (") + ", ".join(registo.VEICULOS) + ")"
     ctk.CTkLabel(c, text=texto, text_color=TEXTO_3, font=ctk.CTkFont(size=11), anchor="w", wraplength=360,
                  justify="left").pack(fill="x", padx=14, pady=(4, 12))
+
+
+# --------------------------------------------------------------------------- #
+# Resumo dos avisos (resumo_avisos.py; o mesmo no offline e no online)
+# --------------------------------------------------------------------------- #
+VERDE, AMARELO, LARANJA, VERMELHO, CINZA = "#22C55E", "#FACC15", "#F97316", "#EF4444", "#6B7280"
+# estados de cada aviso, pela ordem em que aparecem na barra: (estado, rótulo, cor)
+ESTADOS_AVISOS = {
+    "faixa": [("LIVRE", "livre", VERDE), ("OCUPADA", "ocupada", VERMELHO), ("SEM_FAIXA", "sem faixa", LARANJA),
+              ("SEM_INFORMACAO", "sem informação", CINZA)],
+    "pode_mudar": [("PODE", "pode mudar", VERDE), ("NAO_PODE", "não pode", LARANJA),
+                   ("NAO_SE_SABE", "não se sabe", CINZA)],
+    "saida": [("OK", "ok", VERDE), ("A_APROXIMAR", "a aproximar", AMARELO), ("PERTO", "perto", LARANJA),
+              ("A_PISAR", "a pisar", VERMELHO), ("SEM_LINHA", "sem linha", CINZA)],
+    "colisao": [("LIVRE", "livre", VERDE), ("ATENCAO", "atenção", AMARELO), ("AVISO", "aviso", LARANJA),
+                ("PERIGO", "perigo", VERMELHO)],
+}
+NOMES_AVISOS = {"faixa": "Mudança de faixa", "saida": "Saída de faixa", "colisao": "Colisão"}
+CORES_NIVEL = {1: AMARELO, 2: LARANJA, 3: VERMELHO}
+
+
+def _barra_estados(pai, contagem, estados, largura):
+    """Barra empilhada (fração de cada estado) e o texto com as percentagens."""
+    tot = sum(contagem.values())
+    barra = ctk.CTkFrame(pai, fg_color=CARTAO, height=12, width=largura, corner_radius=3)
+    barra.pack_propagate(False)
+    x = 0.0
+    conhecidos = {e for e, _, _ in estados}
+    itens = list(estados) + [(e, e.lower().replace("_", " "), CINZA) for e in contagem if e not in conhecidos]
+    partes = []
+    for e, rotulo, cor in itens:
+        n = contagem.get(e, 0)
+        if not n or not tot:
+            continue
+        f = n / tot
+        ctk.CTkFrame(barra, fg_color=cor, corner_radius=0).place(relx=x, rely=0, relwidth=f, relheight=1)
+        x += f
+        partes.append(f"{rotulo} {f:.0%}")
+    return barra, ("  ·  ".join(partes) if partes else "—")
+
+
+def desenhar_avisos(corpo, avisos, linha, origem_tempo="início", max_eventos=8):
+    """
+    Cartão dos avisos na linha `linha` da grelha de 3 colunas de corpo: à esquerda, a parte do tempo
+    (imagens processadas) em cada estado de cada aviso, e em LIVRE se a linha deixava mudar; à direita, os
+    alertas mais graves (nível 2 ou 3), com o instante (s desde origem_tempo) e a duração.
+    avisos: resumo_avisos.ResumoAvisos.para_json (ou juntar_resumos); None: registo sem avisos.
+    """
+    c = cartao(corpo, "Avisos  ·  mudança de faixa, saída de faixa e colisão")
+    c.grid(row=linha, column=0, columnspan=3, sticky="nsew", padx=6, pady=6)
+    if not avisos or not avisos.get("imagens"):
+        ctk.CTkLabel(c, text="Sem resumo dos avisos neste registo (processado sem a grelha local, ou antes de os "
+                             "avisos serem registados).", text_color=TEXTO_3, font=ctk.CTkFont(size=12),
+                     anchor="w").pack(fill="x", padx=14, pady=(0, 12))
+        return c
+    dentro = ctk.CTkFrame(c, fg_color="transparent")
+    dentro.pack(fill="x", padx=14, pady=(0, 10))
+    dentro.grid_columnconfigure(0, weight=5, uniform="a")
+    dentro.grid_columnconfigure(1, weight=6, uniform="a")
+
+    # --- à esquerda: estados ---
+    esq = ctk.CTkFrame(dentro, fg_color="transparent")
+    esq.grid(row=0, column=0, sticky="nsew", padx=(0, 16))
+    esq.grid_columnconfigure(2, weight=1)
+    est = avisos.get("estados") or {}
+    linhas = []
+    for lado in ("esquerda", "direita"):
+        linhas.append((f"Mudança de faixa ({lado[:3]}.)", (est.get("faixa") or {}).get(lado), "faixa"))
+    for lado in ("esquerda", "direita"):
+        linhas.append((f"  livre: pode mudar? ({lado[:3]}.)", (est.get("pode_mudar") or {}).get(lado), "pode_mudar"))
+    for lado in ("esquerda", "direita"):
+        linhas.append((f"Saída de faixa ({lado[:3]}.)", (est.get("saida") or {}).get(lado), "saida"))
+    linhas.append(("Colisão", est.get("colisao"), "colisao"))
+    i = 0
+    for rotulo, cont, tipo in linhas:
+        if not cont:
+            continue
+        ctk.CTkLabel(esq, text=rotulo, text_color=TEXTO_2 if not rotulo.startswith(" ") else TEXTO_3,
+                     font=ctk.CTkFont(size=12), anchor="w").grid(row=i, column=0, sticky="w", pady=2)
+        barra, txt = _barra_estados(esq, cont, ESTADOS_AVISOS[tipo], px(corpo, 120))
+        barra.grid(row=i, column=1, sticky="w", padx=(10, 10), pady=2)
+        ctk.CTkLabel(esq, text=txt, text_color=TEXTO, font=ctk.CTkFont(size=11), anchor="w", justify="left",
+                     wraplength=px(corpo, 330)).grid(row=i, column=2, sticky="w", pady=2)
+        i += 1
+    ep = avisos.get("episodios") or {}
+    partes = []
+    for a in ("faixa", "saida", "colisao"):
+        d = ep.get(a) or {}
+        if d:
+            partes.append(f"{NOMES_AVISOS[a].lower()}: " + " / ".join(str(d.get(str(n), 0)) for n in (1, 2, 3)))
+    ctk.CTkLabel(esq, text=("Alertas por nível (1 / 2 / 3):  " + "   ·   ".join(partes)) if partes else
+                 "Nenhum alerta.", text_color=TEXTO_2, font=ctk.CTkFont(size=11), anchor="w", justify="left",
+                 wraplength=px(corpo, 560)).grid(row=i, column=0, columnspan=3, sticky="w", pady=(8, 0))
+    ctk.CTkLabel(esq, text=f"% das {avisos['imagens']} imagens processadas em cada estado. Nível: mudança 1 ocupada, "
+                           "2 no ângulo morto ou a aproximar-se; saída 1 a aproximar, 2 perto, 3 a pisar (+1 com a "
+                           "faixa ocupada); colisão 1 atenção, 2 aviso, 3 perigo.", text_color=TEXTO_3,
+                 font=ctk.CTkFont(size=11), anchor="w", justify="left", wraplength=px(corpo, 560)).grid(
+        row=i + 1, column=0, columnspan=3, sticky="w", pady=(2, 0))
+
+    # --- à direita: os alertas mais graves ---
+    dir_ = ctk.CTkFrame(dentro, fg_color="transparent")
+    dir_.grid(row=0, column=1, sticky="nsew")
+    eventos = avisos.get("eventos") or []
+    graves = sorted(eventos, key=lambda e: (-e["nivel"], -(e.get("duracao_s") or 0)))[:max_eventos]
+    graves.sort(key=lambda e: e["inicio_ns"])
+    ctk.CTkLabel(dir_, text=(f"Alertas mais graves ({len(graves)} de {len(eventos)} de nível 2 ou 3)" if eventos
+                             else "Alertas mais graves: nenhum de nível 2 ou 3"),
+                 text_color=TEXTO_2, font=ctk.CTkFont(size=12), anchor="w").pack(fill="x")
+    if graves:
+        colunas = ("t", "aviso", "lado", "nivel", "dur", "texto")
+        tabela = ttk.Treeview(dir_, columns=colunas, show="headings", height=len(graves))
+        for col, cab, larg in (("t", "Instante", 70), ("aviso", "Aviso", 120), ("lado", "Lado", 70),
+                               ("nivel", "Nível", 45), ("dur", "Duração", 60), ("texto", "Estado mais grave", 330)):
+            tabela.heading(col, text=cab)
+            tabela.column(col, width=px(corpo, larg), anchor="w" if col in ("aviso", "texto") else "center",
+                          stretch=col == "texto")
+        for n in CORES_NIVEL:
+            tabela.tag_configure(f"n{n}", foreground=CORES_NIVEL[n])
+        for e in graves:
+            tabela.insert("", "end", tags=(f"n{e['nivel']}",), values=(
+                tempo_txt(e.get("t_s")), NOMES_AVISOS.get(e["aviso"], e["aviso"]), e.get("lado") or "—",
+                e["nivel"], f"{e.get('duracao_s') or 0:.1f} s", e.get("texto", "")))
+        tabela.pack(fill="x", pady=(4, 0))
+    ctk.CTkLabel(dir_, text=f"Instante em mm:ss desde o {origem_tempo}. Um alerta junta as imagens seguidas do "
+                            "mesmo aviso e lado (separadas por menos de 1 s).", text_color=TEXTO_3,
+                 font=ctk.CTkFont(size=11), anchor="w", justify="left", wraplength=px(corpo, 620)).pack(
+        fill="x", pady=(4, 0))
+    return c

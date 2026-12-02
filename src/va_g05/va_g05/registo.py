@@ -26,6 +26,9 @@ Cada processamento com registo cria uma pasta (um "ensaio") com:
   deteccoes.mcap   as mensagens de todos os trechos registados;
   ensaio.json      bag de origem, câmara(s), calibração usada, modelos e parâmetros, e a lista de
                    trechos (início e fim de cada um), para se poder refazer o vídeo de qualquer trecho.
+                   Com os avisos ligados, cada trecho tem também "avisos": o resumo dos três avisos
+                   (resumo_avisos.py: tempo em cada estado, episódios e os alertas mais graves, com o
+                   instante "t_s" em segundos desde o início do bag).
 
 Duas câmaras: o ensaio é um só (os trechos são os mesmos para as duas) e o deteccoes.mcap tem um
 tópico por câmara (/camara5/processamento/dados_deteccoes e /camara8/...), como no tempo real.
@@ -129,6 +132,7 @@ class Registador:
         self.metadados = dict(metadados)
         self.trechos = []
         self.trecho = None          # trecho em curso (dict) ou None
+        self.avisos = None          # resumo_avisos.ResumoAvisos do trecho em curso (se houver avisos)
         self._ficheiro = None
         self._escritor = None
         self._esquema = None
@@ -159,6 +163,17 @@ class Registador:
                        "imagens_por_camara": {str(c): 0 for c in self.camaras}}
         if extra:
             self.trecho.update(extra)
+        self.avisos = None
+
+    def registar_avisos(self, resultado, t_ns):
+        """Junta ao resumo do trecho em curso o resultado de decisao.DecisaoLocal.atualizar (t_ns: instante
+        da imagem)."""
+        if not self.a_registar or resultado is None:
+            return
+        if self.avisos is None:
+            from .resumo_avisos import ResumoAvisos
+            self.avisos = ResumoAvisos()
+        self.avisos.juntar(resultado, t_ns)
 
     def escrever(self, t_ns, dados, camara=None):
         if not self.a_registar:
@@ -179,9 +194,12 @@ class Registador:
         if not self.a_registar:
             return None
         trecho, self.trecho = self.trecho, None
+        avisos, self.avisos = self.avisos, None
         if trecho["imagens"] == 0:
             return None
         inicio_bag = self.metadados.get("bag", {}).get("inicio_ns")
+        if avisos is not None:
+            trecho["avisos"] = avisos.para_json(inicio_bag or trecho["inicio_ns"])
         if inicio_bag:
             trecho["inicio_s"] = round((trecho["inicio_ns"] - inicio_bag) / 1e9, 3)
             trecho["fim_s"] = round((trecho["fim_ns"] - inicio_bag) / 1e9, 3)
