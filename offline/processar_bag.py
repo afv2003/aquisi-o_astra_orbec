@@ -405,9 +405,10 @@ def juntar(imagens_cam):
                                for c in camaras])
 
 # Tempos de cada etapa (média móvel, em ms) e ritmo da gravação, para mostrar no vídeo
-tempos = {"linhas": 0.0, "estrada": 0.0, "objetos": 0.0, "total": 0.0}
-soma = {"linhas": 0.0, "estrada": 0.0, "objetos": 0.0, "total": 0.0}
-contagem = {"linhas": 0, "estrada": 0, "objetos": 0, "total": 0}   # imagens em que cada etapa correu
+# (total: da imagem lida às deteções e aos avisos; ciclo: a imagem inteira, com o desenho e a espera da janela)
+tempos = {"linhas": 0.0, "estrada": 0.0, "objetos": 0.0, "decisao": 0.0, "total": 0.0, "ciclo": 0.0}
+soma = {k: 0.0 for k in tempos}
+contagem = {k: 0 for k in tempos}   # imagens em que cada etapa correu
 t_msg_anterior = None
 t_progresso = 0.0
 
@@ -563,35 +564,35 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
 
     # As três deteções correm sobre a imagem corrigida e ainda sem desenhos.
     # --- DETEÇÃO DE LINHAS (CLRNet) ---
+    ms_img = {}                       # tempo de cada passo nesta imagem (vai para o registo)
     linhas_frame = []
     if ativo["linhas"]:
         t0 = time.perf_counter()
         linhas_frame = detetor_linhas.detetar(frame, corte_das_linhas(cam, width, height, corrigida), cam)
-        media("linhas", (time.perf_counter() - t0) * 1000)
+        ms_img["linhas"] = (time.perf_counter() - t0) * 1000
+        media("linhas", ms_img["linhas"])
 
     # --- DETEÇÃO DA ESTRADA (YOLOP) ---
     mascara_estrada = None
     if ativo["estrada"]:
         t0 = time.perf_counter()
         mascara_estrada = detetor_estrada.detetar(frame)
-        media("estrada", (time.perf_counter() - t0) * 1000)
+        ms_img["estrada"] = (time.perf_counter() - t0) * 1000
+        media("estrada", ms_img["estrada"])
 
     # --- DETEÇÃO DE OBJETOS (YOLO) ---
     caixas = []   # (x1, y1, x2, y2, classe, confiança)
     if ativo["objetos"]:
         t0 = time.perf_counter()
         caixas = detetor_objetos.detetar(frame)
-        media("objetos", (time.perf_counter() - t0) * 1000)
+        ms_img["objetos"] = (time.perf_counter() - t0) * 1000
+        media("objetos", ms_img["objetos"])
 
     # --- REGISTO: trechos do online, ou os pedidos com --trechos (comuns às câmaras) ---
     if trechos_pedidos is not None:
         dentro = any(a <= t_rel <= b for a, b in trechos_pedidos)
         if dentro != registador.a_registar:
             alternar_trecho()
-    if registador.a_registar:
-        registador.escrever(msg.log_time_ns, registo.dados_deteccoes(
-            caixas, linhas_frame, mascara_estrada, msg.log_time_ns, trecho=registador.trecho["n"],
-            corrigida=bool(corrigida), modelos_ativos=dict(ativo), camara=cam), camara=cam)
 
     # Ritmo: intervalo entre imagens na gravação vs. tempo que o processamento demorou.
     # O ritmo da gravação de cada câmara é o intervalo entre as suas imagens; a espera usa o intervalo
@@ -603,8 +604,6 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     int_cam = int_cam if 0 < int_cam < 1000 else 33.0
     t_ant_cam[cam] = t_msg
     ritmo_cam[cam] = int_cam if ritmo_cam[cam] is None else 0.95 * ritmo_cam[cam] + 0.05 * int_cam  # média, para não oscilar
-    media("total", (time.perf_counter() - t_inicio) * 1000)
-    img_s = 1000 / max(tempos["total"], 1e-3)
     texto_registo = None
     if registador.a_registar:
         inicio_trecho = registador.trecho["inicio_ns"]
@@ -619,13 +618,29 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
              if cam in grelha.montagem["camaras"] and calibracao.get(cam) is not None else None)
         if k is not None:
             cinza_limpa = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)     # sem desenhos: o tipo das linhas
+            t0 = time.perf_counter()
             resultado = resultado_img = decisao_local.atualizar(
                 cam, k, width, height, msg.log_time_ns, mascara_estrada if ativo["estrada"] else None, caixas,
                 linhas_frame, cinza_limpa)
-            registador.registar_avisos(resultado_img, msg.log_time_ns)
+            ms_img["decisao"] = (time.perf_counter() - t0) * 1000
+            media("decisao", ms_img["decisao"])
+            # avisos e grelha desta imagem nos tópicos do online, e o resumo dos avisos do trecho
+            registador.registar_decisao(resultado_img, msg.log_time_ns, montagem.get("grupo", "g05"), grelha,
+                                        montagem.get("frame_carro", "base_link"))
         for c in camaras:
             if c not in ativas_online:                     # desligada no online: sem camada
                 decisao_local.remover(c)
+
+    # Tempo desta imagem (da imagem lida às deteções e aos avisos) e registo das deteções, com os tempos
+    ms_img["total"] = (time.perf_counter() - t_inicio) * 1000
+    media("total", ms_img["total"])
+    img_s = 1000 / max(tempos["total"], 1e-3)
+    if registador.a_registar:
+        dados_reg = registo.dados_deteccoes(
+            caixas, linhas_frame, mascara_estrada, msg.log_time_ns, trecho=registador.trecho["n"],
+            corrigida=bool(corrigida), modelos_ativos=dict(ativo), camara=cam)
+        dados_reg["tempos_ms"] = {k_: round(v, 1) for k_, v in ms_img.items()}
+        registador.escrever(msg.log_time_ns, dados_reg, camara=cam)
 
     if com_interface:
         # Desenho (painel.py, o mesmo do visualizador do online e da reprodução dos registos):
@@ -687,6 +702,7 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
         c = teclado.tecla() if teclado else None
         key = ord(c) if c else 255
 
+    media("ciclo", (time.perf_counter() - t_inicio) * 1000)   # com o desenho e a espera da janela
     if key == ord('q') or key == 27:
         saiu_cedo = True
         break
@@ -731,7 +747,7 @@ if not com_interface:
         teclado.fechar()
 
 if contagem["total"]:
-    partes = [f"{k} {soma[k] / contagem[k]:.0f} ms" for k in ("objetos", "linhas", "estrada", "total")
+    partes = [f"{k} {soma[k] / contagem[k]:.0f} ms" for k in ("objetos", "linhas", "estrada", "decisao", "total")
               if contagem[k]]
     img_s_media = 1000 * contagem["total"] / max(soma["total"], 1e-3)
     print("\nTempo médio por imagem (nas imagens em que cada deteção esteve ligada): "
@@ -744,9 +760,12 @@ if contagem["total"]:
 registador.metadados["processamento"] = {
     "imagens_processadas": contagem["total"],
     "imagens_por_camara": {str(c): n_img_cam[c] for c in camaras},
-    "tempo_medio_ms": {k: round(soma[k] / contagem[k], 1) for k in ("objetos", "linhas", "estrada", "total")
-                       if contagem[k]},
+    # total: da imagem lida às deteções e aos avisos; ciclo: com o desenho e a espera da janela
+    "tempo_medio_ms": {k: round(soma[k] / contagem[k], 1) for k in tempos if contagem[k]},
+    # imagens/s que o processamento consegue (pelo total) e o ritmo a que de facto andou (pelo ciclo)
     "imagens_por_segundo": round(1000 * contagem["total"] / max(soma["total"], 1e-3), 2) if contagem["total"] else None,
+    "imagens_por_segundo_real": round(1000 * contagem["ciclo"] / max(soma["ciclo"], 1e-3), 2)
+    if contagem["ciclo"] else None,
     "com_interface": com_interface,
     "terminado_antes_do_fim": saiu_cedo,
 }

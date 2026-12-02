@@ -16,13 +16,16 @@ Para ser coerente com o offline, o bag é lido com o leitura_bag.py, o mesmo do 
 * bag sem índice (gravação interrompida) ou com blocos estragados: lido na mesma.
 Os instantes das imagens (header.stamp) são os do bag: a grelha local e o aviso usam-nos, e os tempos
 no terminal e no resumo são os do bag (os mesmos do offline).
+Publica também a imagem original em JPEG (/camara<N>/image_raw/compressed, os mesmos bytes do bag), como
+o driver da câmara: o processamento grava-a tal como está, sem a voltar a comprimir.
 
 Parte 2: os outros sensores gravados no bag (GNSS, odometria, TF do carro, estrada; outros_sensores.py)
 são publicados outra vez nos seus tópicos, tal como foram gravados (os mesmos bytes), ao mesmo ritmo das
 imagens: a perceção (estrada nos avisos) e os nós de outros grupos recebem-nos como ao vivo.
 
 Publica também /processamento/reproducao (std_msgs/String, JSON; "transient local"): o bag, o início,
-a duração, os trechos e o estado ("a reproduzir", "pausa", "fim"), que o processamento e o
+a duração, os trechos, as partes que vão ser reproduzidas ("intervalos": [[trecho, início_ns, fim_ns]])
+e o estado ("a reproduzir", "pausa", "fim"), que o processamento (para gravar os mesmos trechos) e o
 visualizador usam. Comando "pausa" em /processamento/comando (Espaço no visualizador): pausa / retoma.
 
 Uso (dentro do Docker; o scripts/online.sh trata disto):
@@ -125,6 +128,7 @@ def main():
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import DurabilityPolicy, QoSProfile
+    from sensor_msgs.msg import CompressedImage
     from sensor_msgs.msg import Image as ROSImage
     from std_msgs.msg import String
 
@@ -138,6 +142,7 @@ def main():
             pubs_outros[topico] = no.create_publisher(outros_sensores.classe(tipo), topico, 10)
         except (ImportError, AttributeError) as e:
             print(f"Aviso: {topico} não vai ser publicado ({e}).")
+    pubs_jpeg = {c: no.create_publisher(CompressedImage, f"/camara{c}/image_raw/compressed", 10) for c in camaras}
     pub_estado = no.create_publisher(String, TOPICO_REPRODUCAO, qos_estado)
     pronto = threading.Event()
     pausa = threading.Event()
@@ -154,8 +159,13 @@ def main():
     no.create_subscription(String, TOPICO_COMANDO, comando, 10)
     threading.Thread(target=rclpy.spin, args=(no,), daemon=True).start()
 
+    intervalos = ([(t["n"], t["inicio_ns"], t["fim_ns"]) for t in info["trechos"]]
+                  or [(None, info["inicio_ns"], info["fim_ns"])])
+    pedidos = os.environ.get("TRECHOS_REPRODUCAO", "").strip()
+    if pedidos:
+        intervalos = recortar(intervalos, registo.ler_trechos_texto(pedidos), info["inicio_ns"])
     base = {k: info[k] for k in ("inicio_ns", "fim_ns", "duracao_s", "trechos", "relogio")}
-    base.update(bag=bag.name, camaras=camaras, taxa=taxa)
+    base.update(bag=bag.name, camaras=camaras, taxa=taxa, intervalos=[[n, a, b] for n, a, b in intervalos])
 
     def estado(**k):
         m = String()
@@ -170,11 +180,7 @@ def main():
     if not pronto.wait(timeout=300):
         print("Aviso: o processamento não respondeu em 5 minutos; a reproduzir na mesma.")
 
-    intervalos = ([(t["n"], t["inicio_ns"], t["fim_ns"]) for t in info["trechos"]]
-                  or [(None, info["inicio_ns"], info["fim_ns"])])
-    pedidos = os.environ.get("TRECHOS_REPRODUCAO", "").strip()
     if pedidos:
-        intervalos = recortar(intervalos, registo.ler_trechos_texto(pedidos), info["inicio_ns"])
         print(f"Só as partes pedidas ({pedidos} s desde o início da sessão): "
               + (", ".join(f"{(a - info['inicio_ns']) / 1e9:.1f}-{(b - info['inicio_ns']) / 1e9:.1f} s"
                            + (f" (trecho {n})" if n is not None else "") for n, a, b in intervalos)
@@ -204,6 +210,7 @@ def main():
                 if outro is not None:
                     outro.publish(leitura_bag.serializar(m))   # tal como foi gravado (mensagem serializada)
                     continue
+                publicar_jpeg(pubs_jpeg[cam], m.ros_msg, CompressedImage)   # antes: é a que se grava
                 img = publicar_imagem(pubs[cam], m.ros_msg, ROSImage)
                 if img and time.monotonic() - t_estado > 0.5:
                     t_estado = time.monotonic()
@@ -229,6 +236,21 @@ def recortar(intervalos, pedidos, inicio_ns):
             if f > i:
                 res.append((n, i, f))
     return res
+
+
+def publicar_jpeg(pub, ros_msg, tipo):
+    """A imagem original em JPEG (sensor_msgs/CompressedImage, os mesmos bytes do bag), como o driver da
+    câmara a publica; num bag com imagens sem compressão não se publica (o processamento comprime-a)."""
+    if not hasattr(ros_msg, "format"):
+        return False
+    msg = tipo()
+    msg.header.stamp.sec = int(ros_msg.header.stamp.sec)
+    msg.header.stamp.nanosec = int(ros_msg.header.stamp.nanosec)
+    msg.header.frame_id = ros_msg.header.frame_id
+    msg.format = ros_msg.format
+    msg.data = array.array("B", bytes(ros_msg.data))
+    pub.publish(msg)
+    return True
 
 
 def publicar_imagem(pub, ros_msg, tipo):
