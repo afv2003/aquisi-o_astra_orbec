@@ -114,7 +114,7 @@ class Processamento:
         m = self.estrada.detetar(img)
         faixa = None
         if self.montagem and cal and cam in self.montagem["camaras"]:
-            r = decisao.DecisaoLocal(self.montagem).atualizar(cam, k, w, h, stamp_ns, m, caixas, lns)
+            r = decisao.DecisaoLocal(self.montagem).atualizar(cam, k, w, h, stamp_ns, m, caixas, lns, img)
             lado = self.montagem["camaras"][cam].get("lado")
             faixa = (r["faixa"].get(lado) or {}).get("estado")
         return caixas, lns, m, faixa

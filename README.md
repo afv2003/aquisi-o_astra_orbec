@@ -212,7 +212,7 @@ data/                         bags e gravações (não vão para o git)
 | `src/va_g05/va_g05/resumo_online.py` | janela do resumo no fim do online (3.8; fora do Docker: `offline/resumo_online.py`) | online |
 | `src/va_g05/va_g05/objetos.py`, `linhas.py`, `estrada.py`, `gpu.py` | os três modelos e a escolha da GPU ou do CPU (secção 5, 4.5) | ambos |
 | `src/va_g05/va_g05/geometria.py`, `grelha_local.py`, `decisao.py` | imagem ↔ chão e TF das câmaras, grelha local, e a decisão local (a mesma no online e no offline) (5.4) | ambos |
-| `src/va_g05/va_g05/aviso_faixa.py`, `aviso_saida_faixa.py`, `aviso_colisao.py`, `seguimento.py` | os três avisos; seguimento dos objetos e tempo até contacto (5.4.3 a 5.4.5) | ambos |
+| `src/va_g05/va_g05/aviso_faixa.py`, `tipo_linha.py`, `aviso_saida_faixa.py`, `aviso_colisao.py`, `seguimento.py` | os três avisos; o tipo da linha (contínua / tracejada); seguimento dos objetos e tempo até contacto (5.4.3 a 5.4.5) | ambos |
 | `src/va_g05/va_g05/painel.py`, `visual.py` | o desenho do ecrã, igual no visualizador, no `processar_bag.py` e na reprodução dos registos | ambos |
 | `src/va_g05/va_g05/leitura_bag.py`, `registo.py`, `gui_comum.py` | leitura dos bags e correção da distorção; formato das deteções e estatísticas; cartões do resumo | ambos |
 | `src/va_g05/va_g05/caminhos.py` | onde estão a configuração, os modelos e os dados (no Docker e fora dele) | ambos |
@@ -263,7 +263,7 @@ docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src
 ```
 Não precisam de câmaras nem de bags:
 * `src/va_planeamento/test`: os testes do planeador comum;
-* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, saída pela berma sem linhas (até ao limite de distância) e a prioridade das linhas, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado, veículo já ao lado (cortado na borda da imagem) e a faixa mantida OCUPADA depois de ele passar, e o corte do topo do CLRNet;
+* `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os **três avisos** com **cenas sintéticas** (linhas da estrada e veículos de 4,5 × 1,8 × 1,5 m postos no chão e projetados nas câmaras com a calibração e a montagem do `config/`). Testa-se a decisão (`decisao.py`): faixa ao lado ocupada (pelas linhas e pelo centro), veículo na 2.ª faixa, sem linhas, veículo a aproximar-se, carro a derivar para a linha, saída com a faixa ocupada, saída pela berma sem linhas (até ao limite de distância) e a prioridade das linhas, colisão por trás (AVISO e depois PERIGO, com o TTC), veículo a afastar-se, a passar duas faixas ao lado e a seguir colado, veículo já ao lado (cortado na borda da imagem) e a faixa mantida OCUPADA depois de ele passar, `LIVRE - PODE MUDAR` / `NÃO PODE MUDAR` com linhas tracejadas e contínuas pintadas numa imagem sintética (e "não se sabe" sem imagem ou sem linhas), o classificador do tipo de linha, e o corte do topo do CLRNet;
 * `src/va_g05/test/test_modelos.py`: os três modelos ONNX estão na imagem e correm com o `onnxruntime` dela;
 * `src/va_g05/test/test_relogio.py`: a medição da hora (3.12) com servidores NTP falsos, locais: relógio 1,2 s atrasado (com o `timedatectl` a dizer sincronizado), certo, incerteza que não deixa decidir, um servidor errado entre certos, servidores que não concordam, respostas inválidas e o acerto.
 
@@ -1291,7 +1291,7 @@ A coluna **Avisos** diz a forma usada de cada lado (`esq. pelas linhas, dir. pel
 
 | Estado | Quando | Para a mudança de faixa |
 |---|---|---|
-| **LIVRE** | a zona é bem vista (mais de metade, e parte do ângulo morto), é circulável, não tem veículos e nenhum se aproxima depressa | pode mudar |
+| **LIVRE** | a zona é bem vista (mais de metade, e parte do ângulo morto), é circulável, não tem veículos e nenhum se aproxima depressa | não vem ninguém nessa faixa; **se pode mudar** depende da linha (abaixo): `LIVRE - PODE MUDAR (linha tracejada)`, `LIVRE - NÃO PODE MUDAR (linha contínua)`, `LIVRE - tipo de linha desconhecido` ou `LIVRE - linha não vista: não se sabe se pode mudar` |
 | **OCUPADA** | há um veículo ou peão na zona (pegada do YOLO na grelha): `OCUPADA (a 10 m atrás)` ou `(no ângulo morto)` (a menos de 6 m atrás); **ou** um veículo da faixa ao lado, mesmo mais atrás (até 30 m), que chega junto do carro em menos de `ttc_mudanca_s` (4 s): `OCUPADA (aproxima-se: 2.5 s)`. Continua OCUPADA durante `manter_ocupada_s` (1,5 s) depois de o último veículo deixar de ser visto: `OCUPADA (no ângulo morto, visto há 0.8 s)` (ver abaixo) | **não** mudar |
 | **SEM_FAIXA** | a zona vista é sobretudo não circulável (mais de 60%: passeio, berma) | não há faixa desse lado |
 | **SEM_INFORMACAO** | as câmaras veem pouco da zona ou do ângulo morto (câmara desligada com **D**, sem imagem recente, fora do campo de visão) ou, no modo `linhas`, não há linhas desse lado | não se sabe: **não** mudar |
@@ -1302,9 +1302,32 @@ A coluna **Avisos** diz a forma usada de cada lado (`esq. pelas linhas, dir. pel
  "esquerda": {"estado": "OCUPADA", "faixa": "linhas", "zona": [[2.0, 1.25], [2.0, 4.75], [-20.0, 4.75], [-20.0, 1.25]],
               "distancia_m": -8.3, "angulo_morto": false, "aproximacao_rapida": true,
               "a_aproximar": {"ttc_s": 2.4, "classe": "car", "x": -8.3}, "vista": 0.73, "vista_angulo_morto": 0.52},
- "direita":  {"estado": "LIVRE", "faixa": "centro", "zona": [...], "vista": 0.83, "vista_angulo_morto": 0.52}}
+ "direita":  {"estado": "LIVRE", "faixa": "linhas", "tipo_linha": "tracejada", "pode_mudar": true, "zona": [...],
+              "vista": 0.83, "vista_angulo_morto": 0.52}}
 ```
-`faixa`: como foi encontrada a faixa ao lado; `zona`: os 4 cantos (x, y); `distancia_m`: o x do veículo mais próximo (negativo = atrás do eixo traseiro); `a_aproximar`: o veículo da faixa ao lado que chega primeiro; `visto_ha_s` (só quando mantida): há quanto tempo foi visto o último veículo.
+`faixa`: como foi encontrada a faixa ao lado; `tipo_linha`: `continua`, `tracejada` ou `null` (não se sabe); `pode_mudar` (só em LIVRE): `true`, `false` ou `null`; `zona`: os 4 cantos (x, y); `distancia_m`: o x do veículo mais próximo (negativo = atrás do eixo traseiro); `a_aproximar`: o veículo da faixa ao lado que chega primeiro; `visto_ha_s` (só quando mantida): há quanto tempo foi visto o último veículo.
+
+**Pode mudar? O tipo da linha** (`tipo_linha.py`, `aviso_faixa.tipo_linha` no `montagem_camaras.yaml`). O CLRNet dá a posição das linhas, não o tipo (e desenha uma tracejada como se fosse contínua). Em cada imagem, a câmara de cada lado pega na linha do CLRNet que é a da própria faixa e percorre-a no chão, de 0,2 em 0,2 m, de 2 a 22 m atrás do eixo traseiro (só onde o CLRNet a viu); cada ponto é projetado na imagem e é "pintado" se for pelo menos 25 níveis de cinzento mais claro do que o asfalto a 0,4 m para cada lado. Só contam os pontos com estrada dos dois lados (para o YOLOP): um lancil é claro como a pintura, mas tem passeio ou relva de um dos lados. Ao longo da linha vista:
+* **contínua** (`NÃO PODE MUDAR`, a laranja): pelo menos 80% pintada, com um troço pintado de 10 m ou mais (mais comprido do que um traço);
+* **tracejada** (`PODE MUDAR`): 20 a 70% pintada, com pelo menos dois traços (de 0,6 a 6 m) e um intervalo entre eles;
+* **não se sabe**: menos de 4 m de linha vista, menos de 20% pintada (gasta, tapada, à sombra) ou outro padrão.
+
+O tipo de cada lado é o mais frequente nos últimos 2 s (pelo menos duas imagens). Só se mostra em **LIVRE**: em OCUPADA não se muda de qualquer forma, e em SEM FAIXA não há faixa.
+
+**Limitações desta abordagem** (por isso o texto diz sempre de onde vem a resposta):
+* **Só há tipo com linha do CLRNet desse lado.** Pelo centro (sem linhas), `linha não vista: não se sabe se pode mudar`; com linha mas sem tipo, `tipo de linha desconhecido`. Na autoestrada, do lado direito (a berma), o CLRNet quase nunca vê a linha: fica quase sempre "não se sabe".
+* **Na câmara 8**, com o corte de 46% (5.4.8), o CLRNet só vê a linha até ~7 m atrás: chega para ver uma contínua, raramente para ver dois traços.
+* **Só se vê a linha atrás do carro** (até ~22 m): à frente, onde se vai mudar, o tipo pode ser outro (o fim de uma contínua, um cruzamento).
+* **Tracejada diz que a mudança é permitida, não que é segura.** Numa estrada de dois sentidos, a faixa do outro lado da tracejada é do sentido contrário, e as câmaras (viradas para trás) não veem quem vem de frente: o painel diz-o (`pode mudar: pela linha vista atrás do carro; não vê quem vem de frente`). Na parte 2, o mapa (número de faixas e sentidos) e a velocidade do carro resolvem isto melhor.
+* Sombras, reflexos, pintura gasta, **linhas duplas** (contínua + tracejada), zebrados e lancis podem enganar; na dúvida, a regra é dar "não se sabe", e não "pode mudar".
+* Sem o pisca (CAN do carro ou outro grupo), a resposta mostra-se sempre, e não só quando o condutor quer mudar.
+
+No vídeo real (amostra dos trechos 3, 5, 12, 14 e 15; 1139 vezes `LIVRE` de um lado): `PODE MUDAR` em 2%, `NÃO PODE MUDAR` em 1% e "não se sabe" em 97%, sobretudo porque o CLRNet não viu a linha. Os `PODE MUDAR` que revi à vista eram todos linhas tracejadas (faixa da esquerda na autoestrada e nos trechos 12 e 14); os `NÃO PODE MUDAR` da autoestrada eram troços de mais de 10 m pintados a cheio. Duas versões anteriores davam `PODE MUDAR` errados, e por isso ficaram as regras acima: a linha lida uns palmos ao lado da pintura (agora lê-se onde o CLRNet a deteta) e lancis com folhas (agora só conta estrada dos dois lados, e são precisos dois traços).
+
+**Estrada com uma só via (não há para onde mudar).** Depende do que está ao lado da faixa:
+* **Lancil, passeio, relva, rail:** o YOLOP marca-os como não circuláveis e o lado fica `SEM FAIXA` (59 a 90% das imagens, do lado direito, nos trechos urbanos da amostra).
+* **Asfalto que não é uma faixa** (berma pavimentada da autoestrada, zebrado, estacionamento, a faixa de sentido contrário): o YOLOP não distingue faixas nem sentidos e marca-o como circulável, por isso o lado pode dar `LIVRE` (95% do lado direito na autoestrada, na berma; 75% no zebrado do trecho 12). Aí é o tipo da linha que avisa: uma linha contínua dá `NÃO PODE MUDAR`; sem linha vista, `não se sabe se pode mudar`, nunca `PODE MUDAR`. Uma faixa de sentido contrário separada por tracejada dá `PODE MUDAR` (é permitido ultrapassar), com a limitação de não se ver quem vem de frente.
+* Carros estacionados à direita dão `OCUPADA`: conservador, mas certo para a decisão (não mudar para esse lado).
 
 **Veículo que nos ultrapassa:** as câmaras ficam a 1,55 m do eixo traseiro e olham para trás, por isso não veem o lado da **frente** do carro. Quando um veículo da faixa ao lado chega junto do carro, sai pela borda de fora da imagem (cortado: a posição vem do meio da base da caixa, 5.4.5, ponto 5) e, ao passar para a frente, deixa de ser visto enquanto ainda está ao nosso lado. Daí `manter_ocupada_s`, que também cobre as imagens em que a deteção falha. No vídeo real (autoestrada), antes disto a colisão dava PERIGO com o carro já ao lado e a mudança de faixa dizia LIVRE.
 

@@ -21,7 +21,7 @@ try:
 except ImportError:                                   # fora do Docker: a partir do código-fonte
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from va_g05 import aviso_colisao, aviso_faixa, aviso_saida_faixa, caminhos, decisao, geometria, leitura_bag
+from va_g05 import aviso_colisao, aviso_faixa, aviso_saida_faixa, caminhos, decisao, geometria, leitura_bag, tipo_linha
 
 LARGURA, ALTURA = 640, 480
 MONTAGEM = geometria.carregar_montagem()
@@ -39,9 +39,11 @@ def _projetar(geo, x, y, z):
     return uvw[..., 0] / c[..., 2], uvw[..., 1] / c[..., 2], c[..., 2] > 0.1
 
 
-def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True, bordas=(5.25, -5.25)):
+def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True, bordas=(5.25, -5.25), pintura=None):
     """desvio: carro deslocado para a esquerda (m); veiculos: [(x da frente, y do centro)] no base_link;
-    bordas: y das bordas da estrada (esquerda, direita), com o carro no centro."""
+    bordas: y das bordas da estrada (esquerda, direita), com o carro no centro; pintura: {lado: "continua"
+    / "tracejada"}: a imagem (asfalto cinzento, linhas da própria faixa pintadas a branco, 15 cm, traços
+    de 3 m com 9 m de intervalo) para o tipo da linha (None = sem imagem)."""
     res = None
     for cam in ("5", "8"):
         geo = d.grelha.geometria(cam, K)[0]
@@ -71,7 +73,17 @@ def _cena(d, t_ns, desvio=0.0, veiculos=(), linhas=True, bordas=(5.25, -5.25)):
                 sel = frente & (u >= 0) & (u < LARGURA) & (v >= 0) & (v < ALTURA) & (geo.distancia(xs, ys) >= 2.5)
                 if sel.sum() >= 3:
                     lin.append(np.stack([u[sel], v[sel]], 1))
-        res = d.atualizar(cam, K, LARGURA, ALTURA, t_ns, estrada, caixas, lin)
+        img = None
+        if pintura is not None:
+            img = np.full((ALTURA, LARGURA), 90, np.uint8)
+            for lado, yl in (("esquerda", 1.75), ("direita", -1.75)):
+                tipo = pintura.get(lado)
+                if tipo:
+                    m = ok & (np.abs(y - (yl - desvio)) < 0.075)
+                    if tipo == "tracejada":
+                        m &= np.mod(x, 12.0) < 3.0
+                    img[m] = 220
+        res = d.atualizar(cam, K, LARGURA, ALTURA, t_ns, estrada, caixas, lin, img)
     return res
 
 
@@ -147,6 +159,39 @@ def test_faixa_ocupada_mantida_depois_de_passar():
     assert h[12]["faixa"]["esquerda"]["estado"] == "OCUPADA"                  # 0,3 s depois
     assert "visto há" in aviso_faixa.texto(h[12]["faixa"]["esquerda"])
     assert h[int(10 * (1.0 + manter)) + 2]["faixa"]["esquerda"]["estado"] == "LIVRE"
+
+
+@pytest.mark.parametrize("pintura,pode", [({"esquerda": "tracejada", "direita": "continua"}, (True, False)),
+                                          ({"esquerda": "continua", "direita": "tracejada"}, (False, True)),
+                                          (None, (None, None))])
+def test_faixa_livre_pode_mudar_pelo_tipo_de_linha(pintura, pode):
+    """LIVRE - PODE MUDAR com linha tracejada, NÃO PODE MUDAR com contínua; sem imagem, não se sabe."""
+    r = _correr(5, lambda t: dict(pintura=pintura))[-1]
+    for lado, esperado in zip(("esquerda", "direita"), pode):
+        info = r["faixa"][lado]
+        assert info["estado"] == "LIVRE" and info["pode_mudar"] is esperado
+        txt = aviso_faixa.texto(info)
+        assert txt.startswith("LIVRE - ") and (("NÃO PODE" in txt) if esperado is False else
+                                               ("PODE MUDAR" in txt) if esperado else "desconhecido" in txt or "não se sabe" in txt)
+
+
+def test_faixa_sem_linhas_tipo_desconhecido():
+    """Sem linhas do CLRNet (faixa pelo centro), o tipo não se sabe, mesmo com a pintura na imagem."""
+    r = _correr(5, lambda t: dict(linhas=False, pintura={"esquerda": "continua", "direita": "continua"}))[-1]
+    assert {i["pode_mudar"] for i in r["faixa"].values()} == {None}
+
+
+def test_tipo_linha_classificar():
+    """O classificador sozinho: contínua, tracejada, e nada pintado (None)."""
+    d = decisao.DecisaoLocal(MONTAGEM)
+    geo = d.grelha.geometria("5", K)[0]
+    x, y, ok = geo.pixel_para_chao(UU, VV)
+    for tipo in ("continua", "tracejada", None):
+        img = np.full((ALTURA, LARGURA), 90, np.uint8)
+        if tipo:
+            m = ok & (np.abs(y - 1.75) < 0.075) & ((np.mod(x, 12.0) < 3.0) if tipo == "tracejada" else True)
+            img[m] = 220
+        assert tipo_linha.classificar(img, geo, (1.75, 0.0), d.p_tipo)[0] == tipo
 
 
 # ------------------------------------------------------------------ saída de faixa
