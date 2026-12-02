@@ -90,7 +90,7 @@ Sessão real de 27/11 (~20 min de vídeo, 16 trechos; **autoestrada = trecho 3**
 | Colisão: acerto; alerta precisão / recall | 95,9 %; — / 0 % (4 marcados) | 92,5 %; 100 / 50 % | **94,2 %; 100 / 36 %** |
 
 * Os veículos são quase todos encontrados; os falsos positivos repetem-se: caixas duplicadas em carros estacionados, o suporte do lidar e sinais como "stop sign".
-* As linhas são o ponto fraco (5.4.8): quase só a mais próxima, muito precisa na autoestrada; na estrada, os lancis contam como erro (regra do CULane).
+* As linhas são o ponto fraco (5.1.5, 5.4.8): quase só a mais próxima, muito precisa na autoestrada; na estrada, os lancis contam como erro (regra do CULane).
 * Os avisos falham sobretudo por falta de linhas e pela área circulável: berma larga dada como faixa LIVRE (autoestrada), carros estacionados como OCUPADA (estrada). Nunca houve alarme falso de saída de faixa, e o "pode mudar" quase nunca aparece em erro. Os alertas de colisão estão sempre certos, mas chegam tarde a quem já está ao lado.
 * Limites da medida: uma sessão, de dia e com tempo seco; marcação a olho; os avisos foram medidos numa amostra do bag (1 imagem em cada 20), o que os penaliza.
 
