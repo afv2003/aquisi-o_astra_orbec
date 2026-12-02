@@ -37,9 +37,17 @@ Três modos (o scripts/online.sh escolhe):
   REGISTAR_TUDO=1 começa logo no arranque. As imagens são gravadas comprimidas (JPEG, o
   /camara<N>/image_raw/compressed do driver). No arranque verifica-se o relógio do PC (relogio.py).
 * Reprodução (REPRODUCAO=<bag>): as imagens vêm de um bag (reprodutor.py) nos mesmos tópicos das
-  câmaras; o processamento é o mesmo, nada é gravado e os tempos são os do bag.
+  câmaras; o processamento é o mesmo e grava-se o mesmo do ao vivo (vídeo original, deteções, grelha,
+  avisos, planeador), nos trechos reproduzidos, com os números e os tempos da sessão original
+  (GRAVAR_REPRODUCAO=0: só o resumo).
 * Sem processamento (SEM_PROCESSAMENTO=1): só grava os trechos (as câmaras e a gravação, sem os
   modelos), para PCs que não aguentam o processamento.
+
+Tempos de cada imagem (para a frequência e a latência): cada mensagem de deteções leva também
+  "tempos_ms"   {"linhas", "estrada", "objetos", "decisao", "total"}: o tempo de cada passo nesta imagem;
+  "espera_ms"   desde que a imagem chegou até começar a ser processada (só se processa a mais recente);
+  "latencia_ms" desde que a imagem chegou até as deteções e os avisos serem publicados.
+e o resumo tem, por câmara, as imagens recebidas e processadas, as processadas por segundo e a latência.
 
 Comandos em /processamento/comando (std_msgs/String): "trecho", "alternar_direita" (desliga / volta a
 ligar a deteção da câmara da direita; enquanto desligada, o vídeo dela não é gravado) e "terminar".
@@ -53,6 +61,7 @@ Variáveis de ambiente (o scripts/online.sh define-as):
   SESSAO          nome da pasta da gravação    REGISTAR_TUDO  1 = começar um trecho logo no arranque
   REPRODUCAO      bag a reproduzir (ou vazio)  SEM_PROCESSAMENTO  1 = só gravar
   SEM_INTERFACE   1 = sem visualizador (só para o resumo)   RELOGIO_NTP  yes/no (timedatectl)
+  GRAVAR_REPRODUCAO  0 = em reprodução, não gravar (só o resumo)
 """
 import array
 import datetime
@@ -101,7 +110,12 @@ class ProcessadorMultiCamara(Node):
         super().__init__('percecao')
 
         self.ultimo_frame = {cam: None for cam in camaras}   # bytes da última imagem de cada câmara
+        self.chegada_ns = {cam: None for cam in camaras}     # quando chegou (relógio monotónico, ns)
+        self.recebidas = {cam: 0 for cam in camaras}         # imagens recebidas de cada câmara
+        self.chegadas = {cam: [None, None] for cam in camaras}   # primeira e última chegada (monotónico)
         self.ultimo_stamp_ns = None                          # instante da última imagem recebida
+        self.relogio_ns = time.time_ns                       # instante para gravar (em reprodução, o do bag)
+        self.ao_receber = None                               # em reprodução: muda o trecho gravado (stamp)
         self.gravador = None                                 # GravadorTrechos (definido no main)
         self.pubs_dados = {}
         self.comandos = deque()
@@ -155,7 +169,7 @@ class ProcessadorMultiCamara(Node):
             base = texto.split()[0] if texto else "?"
             self.contagem_planeador[base] = self.contagem_planeador.get(base, 0) + 1
         if self.gravador is not None:
-            self.gravador.mensagem(f"planeador_{chave}", dados, time.time_ns())
+            self.gravador.mensagem(f"planeador_{chave}", dados, self.relogio_ns())
 
     def publicar_texto(self, pub, texto):
         msg = String()
@@ -203,12 +217,22 @@ class ProcessadorMultiCamara(Node):
         return msg
 
     def imagem_callback(self, dados, cam_id):
+        agora = time.monotonic_ns()
         self.ultimo_frame[cam_id] = dados
+        self.chegada_ns[cam_id] = agora
+        self.recebidas[cam_id] += 1
+        if self.chegadas[cam_id][0] is None:
+            self.chegadas[cam_id][0] = agora
+        self.chegadas[cam_id][1] = agora
         self.ultimo_stamp_ns = gravacao_online.stamp_da_imagem(dados)
+        if self.ao_receber is not None:
+            self.ao_receber(self.ultimo_stamp_ns)
         if self.gravador is not None:
             self.gravador.imagem_bruta(cam_id, dados)   # só se o driver não publicar a comprimida
 
     def comprimida_callback(self, dados, cam_id):
+        if self.ao_receber is not None:
+            self.ao_receber(gravacao_online.stamp_da_imagem(dados))
         if self.gravador is not None:
             self.gravador.imagem(cam_id, dados)         # só grava dentro de um trecho
 
@@ -258,19 +282,21 @@ def main():
     registar_tudo = os.environ.get('REGISTAR_TUDO', '0') == '1'
     bag_reproducao = os.environ.get('REPRODUCAO', '').strip() or None
     # nome da sessão (o scripts/online.sh dá-o; sem ele, o mesmo formato): ao vivo g05_camaras_<data_hora>,
-    # em reprodução g05_reproducao_<bag>_<data_hora> (aí só fica o resumo)
+    # em reprodução g05_reproducao_<bag>_<data_hora>
     agora_txt = f"{datetime.datetime.now():%Y%m%d_%H%M%S}"
     sessao = os.environ.get('SESSAO') or (f"g05_reproducao_{Path(bag_reproducao).stem}_{agora_txt}" if bag_reproducao
                                           else f"g05_camaras_{agora_txt}")
     processar = os.environ.get('SEM_PROCESSAMENTO', '0') != '1'
-    gravar = bag_reproducao is None
+    ao_vivo = bag_reproducao is None
+    # em reprodução grava-se o mesmo do ao vivo (os trechos reproduzidos); GRAVAR_REPRODUCAO=0: só o resumo
+    gravar = ao_vivo or os.environ.get('GRAVAR_REPRODUCAO', '1') != '0'
     modo = "reprodução" if bag_reproducao else ("tempo real" if processar else "sem processamento")
     direita = camaras[-1] if len(camaras) > 1 else None      # a câmara que se pode desligar (tecla D)
 
     # Relógio do PC (só ao vivo): medido em paralelo com o carregamento dos modelos
     est_relogio = {}
     fio_relogio = None
-    if gravar:
+    if ao_vivo:
         fio_relogio = threading.Thread(target=lambda: est_relogio.update(relogio.verificar()), daemon=True)
         fio_relogio.start()
 
@@ -366,9 +392,42 @@ def main():
                                     gravacao_online.DEFINICAO_GRELHA)}
     if no_ros.tf_estatico is not None:
         extra["tf_static"] = ("/tf_static", "tf2_msgs/msg/TFMessage", gravacao_online.DEFINICAO_TF)
-    if gravar:
+    rep_info = {}
+    parte_atual = {"a": None, "fim": None}        # reprodução: a parte (trecho) a ser gravada
+    if not ao_vivo:
+        # o início, os trechos e as partes a reproduzir vêm do reprodutor ("transient local")
+        limite = time.time() + 20
+        while no_ros.reproducao is None and time.time() < limite:
+            time.sleep(0.05)
+        rep_info = no_ros.reproducao or {}
+        if not rep_info:
+            print("Aviso: sem informação do reprodutor; os tempos da gravação são os do PC.")
+    if ao_vivo and gravar:
         gravador = gravacao_online.GravadorTrechos(PASTA_REGISTO / sessao / f"{sessao}_0.mcap", camaras, extra,
                                                    relogio=est_relogio or None)
+    elif gravar:
+        inicio_bag = rep_info.get("inicio_ns")
+        no_ros.relogio_ns = lambda: no_ros.ultimo_stamp_ns or inicio_bag or time.time_ns()
+        gravador = gravacao_online.GravadorTrechos(PASTA_REGISTO / sessao / f"{sessao}_0.mcap", camaras, extra,
+                                                   relogio=rep_info.get("relogio"), relogio_ns=no_ros.relogio_ns,
+                                                   inicio_ns=inicio_bag)
+        # os trechos gravados são as partes reproduzidas, com os números e os tempos da sessão original
+        partes = [(n if n is not None else i + 1, int(a), int(b))
+                  for i, (n, a, b) in enumerate(rep_info.get("intervalos") or [])]
+
+        def ao_receber(stamp):
+            """Chamado a cada imagem recebida: abre o trecho da parte reproduzida a que ela pertence."""
+            if not partes or (gravador.trecho is not None and parte_atual["a"] <= stamp <= parte_atual["fim"]):
+                return
+            for n, a, b in partes:
+                if a <= stamp <= b:
+                    if gravador.trecho is not None and gravador.trecho["n"] != n:
+                        gravador.terminar_trecho(parte_atual["fim"])
+                    if gravador.trecho is None:
+                        gravador.iniciar_trecho(n=n, t_ns=a)
+                    parte_atual.update(a=a, fim=b)   # outra parte do mesmo trecho (--trechos): continua
+                    return
+        no_ros.ao_receber = ao_receber
     else:
         gravador = gravacao_online.GravadorNulo(camaras)
     if no_ros.tf_estatico is not None:
@@ -388,12 +447,12 @@ def main():
 
     # --- Tempo: ao vivo, o relógio do PC desde o início da sessão; em reprodução, o tempo do bag ---
     def agora_ns():
-        if gravar:
+        if ao_vivo:
             return time.time_ns()
         return no_ros.ultimo_stamp_ns or inicio_ns()
 
     def inicio_ns():
-        if gravar:
+        if ao_vivo:
             return gravador.inicio_ns
         rep = no_ros.reproducao or {}
         return rep.get("inicio_ns") or no_ros.ultimo_stamp_ns or gravador.inicio_ns
@@ -409,6 +468,9 @@ def main():
     tempos = {k: None for k in MODELOS + ("grelha",)}   # média móvel (ms) de cada modelo, para o painel
     soma_ms = {k: 0.0 for k in MODELOS + ("grelha", "total")}
     n_img = {c: 0 for c in camaras}
+    proc_ini_fim = {c: [None, None] for c in camaras}   # primeira e última imagem processada (monotónico, ns)
+    latencias = {c: [] for c in camaras}           # ms, desde a chegada até à publicação, de cada imagem
+    esperas = {c: [] for c in camaras}             # ms, desde a chegada até começar a ser processada
     freq = {c: None for c in camaras}             # deteções por segundo de cada câmara (média móvel)
     t_ant = {c: None for c in camaras}
     resumo_det = {c: {} for c in camaras}         # deteções em memória (compactas), para o resumo do fim
@@ -432,7 +494,8 @@ def main():
     def texto_registo():
         if gravador.trecho is None:
             return None
-        dur = time.time() - gravador.trecho["pedido_ns"] / 1e9
+        ref = gravador.trecho["pedido_ns"] if ao_vivo else gravador.trecho["evento_inicio_ns"]
+        dur = (agora_ns() - ref) / 1e9
         return f"REGISTO  ·  trecho {gravador.trecho['n']}  ·  {tempo_txt(dur)}"
 
     def publicar_estado():
@@ -458,8 +521,8 @@ def main():
 
     def alternar_trecho():
         """Tecla R / trecho.sh: começa um trecho (grava o vídeo original e as deteções) ou termina-o."""
-        if not gravar:
-            print(f"[{tempo_txt(agora_s())}] Em reprodução nada é gravado (os dados já estão no bag).")
+        if not ao_vivo:
+            print(f"[{tempo_txt(agora_s())}] Em reprodução os trechos são os reproduzidos (gravados sozinhos).")
             return
         if gravador.trecho is None:
             n = gravador.iniciar_trecho()
@@ -495,14 +558,17 @@ def main():
         publicar_estado()
 
     publicar_estado()                              # também diz ao reprodutor que já se pode começar
-    if gravar:
+    if ao_vivo:
         print(f"Sessão: {sessao}  (gravação só nos trechos, imagens em JPEG: {gravador.caminho})")
+    elif gravar:
+        print(f"Reprodução de: {bag_reproducao}  (os tempos são os do bag; gravação dos trechos reproduzidos "
+              f"em {gravador.caminho})")
     else:
         print(f"Reprodução de: {bag_reproducao}  (nada é gravado; os tempos são os do bag)")
     print(f"A aguardar imagens da(s) câmara(s) {', '.join(camaras)} ({modo}; "
           + ("sem visualizador)" if sem_interface else "o ecrã é o do visualizador)") + "...")
     print("--- CONTROLOS (na janela do visualizador, ou com os scripts noutro terminal) ---")
-    if gravar:
+    if ao_vivo:
         print("[R]      : Começar / terminar um trecho (só nos trechos se grava o vídeo original e as deteções)"
               "  - ou: bash scripts/trecho.sh")
     else:
@@ -511,9 +577,9 @@ def main():
         print(f"[D]      : Desligar / voltar a ligar a deteção da câmara {direita} (direita)"
               "  - ou: bash scripts/alternar_camara.sh")
     print("[Q] [Esc]: Terminar  (ou Ctrl + C neste terminal)")
-    if registar_tudo and gravar:
+    if registar_tudo and ao_vivo:
         alternar_trecho()
-    elif gravar:
+    elif ao_vivo:
         print(("A deteção já está a correr; " if processar else "") + "nada é gravado até começar um trecho.")
 
     try:
@@ -532,7 +598,7 @@ def main():
                 print(f"[{tempo_txt(agora_s())}] Terminado pelo visualizador (tecla Q).")
                 break
             rep = no_ros.reproducao or {}
-            if not gravar and rep.get("estado") == "fim" and all(no_ros.ultimo_frame[c] is None
+            if not ao_vivo and rep.get("estado") == "fim" and all(no_ros.ultimo_frame[c] is None
                                                                 for c in camaras if ativa[c]):
                 print(f"[{tempo_txt(agora_s())}] Fim do bag.")
                 break
@@ -552,6 +618,9 @@ def main():
                 if dados_img is None or not ativa[cam]:
                     continue
                 no_ros.ultimo_frame[cam] = None
+                chegada = no_ros.chegada_ns[cam] or time.monotonic_ns()
+                espera_ms = (time.monotonic_ns() - chegada) / 1e6
+                ms_img = {}
                 msg = deserialize_message(dados_img, ROSImage)
                 frame = leitura_bag.imagem_bgr(msg)
                 if frame is None:
@@ -571,21 +640,23 @@ def main():
                         if calib is not None else None
                     cortes_linhas[chave] = geometria.corte_linhas(montagem, cam, k, frame.shape[0])
                 linhas_frame = detetor_linhas.detetar(frame, cortes_linhas[chave], cam)
-                media("linhas", (time.perf_counter() - t) * 1000)
+                ms_img["linhas"] = (time.perf_counter() - t) * 1000
+                media("linhas", ms_img["linhas"])
                 t = time.perf_counter()
                 mascara_estrada = detetor_estrada.detetar(frame)
-                media("estrada", (time.perf_counter() - t) * 1000)
+                ms_img["estrada"] = (time.perf_counter() - t) * 1000
+                media("estrada", ms_img["estrada"])
                 t = time.perf_counter()
                 caixas = detetor_objetos.detetar(frame)
-                media("objetos", (time.perf_counter() - t) * 1000)
+                ms_img["objetos"] = (time.perf_counter() - t) * 1000
+                media("objetos", ms_img["objetos"])
 
                 # Publicar as deteções (o mesmo formato do registo offline, com os contornos da estrada,
                 # que o visualizador desenha)
                 t_img = stamp_ns(msg)
                 dados = registo.dados_deteccoes(caixas, linhas_frame, mascara_estrada, t_img,
                                                 corrigida=corrigida, camara=cam)
-                texto = json.dumps(dados, separators=(",", ":"))
-                trecho = gravador.deteccoes(cam, texto, t_img)    # gravada só dentro de um trecho
+                trecho = gravador.n_trecho_da_imagem(cam, t_img)   # o trecho em que a imagem fica gravada
 
                 # Decisão local: a camada desta câmara na grelha (a partir das mesmas deteções), a grelha
                 # junta, as faixas, os objetos seguidos e os três avisos (decisao.py, o mesmo do offline)
@@ -600,7 +671,8 @@ def main():
                                                        msg.header.stamp)
                         if gravador.trecho is not None:
                             gravador.mensagem("grelha", serialize_message(msg_g), t_img)
-                        media("grelha", (time.perf_counter() - t) * 1000)
+                        ms_img["decisao"] = (time.perf_counter() - t) * 1000
+                        media("grelha", ms_img["decisao"])
                         avisos = {"aviso": ({"stamp_ns": t_img, **r["faixa"]}, no_ros.pub_aviso),
                                   "aviso_saida": ({"stamp_ns": t_img, **r["saida"]}, no_ros.pub_saida),
                                   "aviso_colisao": ({"stamp_ns": t_img, **r["colisao"]}, no_ros.pub_colisao)}
@@ -633,9 +705,23 @@ def main():
                             if ultimo_aviso.get(chave) != estado:
                                 ultimo_aviso[chave] = estado
                                 print(f"[{tempo_txt(agora_s())}] {txt}")
+                # tempos desta imagem (frequência e latência), na mensagem das deteções
+                ms_img["total"] = (time.perf_counter() - t_inicio) * 1000
+                lat_ms = (time.monotonic_ns() - chegada) / 1e6
+                dados["tempos_ms"] = {k: round(v, 1) for k, v in ms_img.items()}
+                dados["espera_ms"] = round(espera_ms, 1)
+                dados["latencia_ms"] = round(lat_ms, 1)
+                texto = json.dumps(dados, separators=(",", ":"))
+                trecho = gravador.deteccoes(cam, texto, t_img)    # gravada só dentro de um trecho
                 # as deteções são publicadas depois dos avisos: o visualizador desenha a imagem quando as
                 # recebe, e já tem os avisos de colisão dessa imagem
                 no_ros.publicar_texto(no_ros.pubs_dados[cam], texto)
+                latencias[cam].append(lat_ms)
+                esperas[cam].append(espera_ms)
+                fim_ns = time.monotonic_ns()
+                if proc_ini_fim[cam][0] is None:
+                    proc_ini_fim[cam][0] = fim_ns
+                proc_ini_fim[cam][1] = fim_ns
                 # resumo em memória: só o que as estatísticas usam (e o trecho, para o filtro do resumo)
                 resumo_det[cam][t_img] = {"objetos": [{"classe": o["classe"], "confianca": o["confianca"]}
                                                       for o in dados["objetos"]],
@@ -662,7 +748,7 @@ def main():
                 desligada[c].append((desligada_desde[c], fim))
         trechos = []
         try:
-            trechos = gravador.fechar()
+            trechos = gravador.fechar(None if ao_vivo else parte_atual["fim"])
             if gravar:
                 mostrar_trechos(trechos, gravador)
         except Exception as e:
@@ -686,13 +772,41 @@ def main():
                               "y": [grelha.y_min, grelha.y_max], "camaras": montagem["camaras"]},
                           modo=modo, relogio_pc=est_relogio or None,
                           resumo_av=resumo_av if grelha is not None else None, inicio_ref_ns=ref_ns,
-                          origem=None if gravar else {"tipo": "reproducao", "bag": bag_reproducao,
+                          desempenho=desempenho(camaras, n_img, no_ros, proc_ini_fim, latencias, esperas),
+                          origem=None if ao_vivo else {"tipo": "reproducao", "bag": bag_reproducao,
                                                       **{k: v for k, v in (no_ros.reproducao or {}).items()
                                                          if k in ("inicio_ns", "duracao_s", "trechos", "relogio")}})
         except Exception as e:
             print(f"Aviso: não foi possível gravar o resumo ({type(e).__name__}: {e}).")
         if rclpy.ok():
             rclpy.shutdown()
+
+
+def _estatistica(valores):
+    if not valores:
+        return None
+    v = np.asarray(valores, dtype=float)
+    return {"media": round(float(v.mean()), 1), "mediana": round(float(np.median(v)), 1),
+            "p95": round(float(np.percentile(v, 95)), 1), "maximo": round(float(v.max()), 1)}
+
+
+def desempenho(camaras, n_img, no_ros, proc_ini_fim, latencias, esperas):
+    """Frequência e latência de cada câmara: imagens recebidas e processadas (e por segundo, entre a
+    primeira e a última de cada), a fração processada e a latência (ms, da chegada à publicação)."""
+    res = {}
+    for c in camaras:
+        rec = no_ros.recebidas.get(c, 0)
+        a, b = no_ros.chegadas.get(c, [None, None])
+        pa, pb = proc_ini_fim[c]
+        res[c] = {"imagens_recebidas": rec,
+                  "imagens_processadas": n_img[c],
+                  "recebidas_por_segundo": round((rec - 1) / ((b - a) / 1e9), 2) if a and b and b > a else None,
+                  "processadas_por_segundo": round((n_img[c] - 1) / ((pb - pa) / 1e9), 2)
+                  if pa and pb and pb > pa else None,
+                  "fracao_processada": round(n_img[c] / rec, 3) if rec else None,
+                  "latencia_ms": _estatistica(latencias[c]),
+                  "espera_ms": _estatistica(esperas[c])}
+    return res
 
 
 def mostrar_trechos(trechos, gravador):
@@ -761,7 +875,7 @@ def _complemento(intervalos, inicio, fim):
 def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, sem_correcao, sem_interface,
                   n_img, desligada, soma_ms, det_obj, det_lin, det_est, nome_modelo, resumo_det,
                   trechos=(), gravador=None, info_grelha=None, avisos=None, modo="tempo real", relogio_pc=None,
-                  origem=None, resumo_av=None, inicio_ref_ns=None):
+                  origem=None, resumo_av=None, inicio_ref_ns=None, desempenho=None):
     """Estatísticas da sessão (como no Resumo do offline) em data/<sessão>/resumo_online.json."""
     total = sum(n_img.values())
     # Filtros do resumo: a sessão inteira (tudo o que foi detetado), só os trechos gravados, e cada trecho
@@ -786,12 +900,17 @@ def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, se
         "com_interface": not sem_interface,
         "camaras": [{"camara": c,
                      "topico_imagem": f"/camara{c}/image_raw",
-                     "topico_gravado": gravacao_online.topico_imagem(c) if origem is None else None,
+                     "topico_gravado": gravacao_online.topico_imagem(c)
+                     if gravador is not None and gravador.tamanho_bytes else None,
                      "topico_deteccoes": registo.topico_deteccoes(c),
                      "correcao": origem_calib[c] if c in corretor else
                      ("desligada (--sem-correcao)" if sem_correcao else None),
                      "imagens_processadas": n_img[c],
-                     "deteccoes_por_segundo": round(n_img[c] / ativa_s[c], 2) if ativa_s[c] > 0 else None,
+                     # em reprodução, a duração da sessão é a do bag (com as partes não reproduzidas): as
+                     # imagens por segundo são as do processamento (desempenho)
+                     "deteccoes_por_segundo": ((desempenho or {}).get(c) or {}).get("processadas_por_segundo")
+                     if modo == "reprodução" else
+                     (round(n_img[c] / ativa_s[c], 2) if ativa_s[c] > 0 else None),
                      "desligada_s": [[round(a, 1), round(b, 1)] for a, b in desligada[c]]} for c in camaras],
         "modelos": {} if det_obj is None else {
             "objetos": {"nome": nome_modelo["objetos"], "dispositivo": det_obj.dispositivo,
@@ -805,11 +924,13 @@ def gravar_resumo(sessao, inicio, duracao_s, camaras, corretor, origem_calib, se
                         "confianca_minima": det_est.confianca},
         },
         "tempo_medio_ms": {k: round(soma_ms[k] / total, 1) for k in soma_ms} if total else {},
+        # frequência e latência por câmara (recebidas, processadas e por segundo, latência da chegada à publicação)
+        "desempenho": desempenho,
         # gravação: só os trechos (vídeo original e deteções); tempos em s desde o início da sessão
         "gravacao": {"ficheiro": gravador.caminho.name if gravador and gravador.tamanho_bytes else None,
                      "tamanho_bytes": gravador.tamanho_bytes if gravador else 0,
                      "inicio_ns": gravador.inicio_ns if gravador else None,
-                     "imagens": "JPEG (sensor_msgs/CompressedImage)" if origem is None else None,
+                     "imagens": "JPEG (sensor_msgs/CompressedImage)" if gravador and gravador.tamanho_bytes else None,
                      # imagens comprimidas por este programa (o driver não publicou a versão comprimida)
                      "comprimidas_pelo_processamento": dict(gravador.comprimidas_aqui) if gravador else {}},
         "trechos": [_trecho_para_json(t, gravador) for t in trechos],

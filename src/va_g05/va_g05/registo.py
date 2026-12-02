@@ -20,7 +20,17 @@ Campos acrescentados no registo offline (quem lê só os três campos acima não
                            com as teclas O/L/E aparece com lista vazia, mas assim sabe-se que não correu);
       "estrada_contornos": contornos da área circulável ([[x, y], ...] por zona), para a desenhar depois;
       "estrada_buracos":   contornos de zonas dentro da área que não são estrada (ex. um carro no meio).
+Campos dos dois modos (online e offline), com o tempo de cada imagem:
+      "tempos_ms":         {"linhas", "estrada", "objetos", "decisao", "total"}: o tempo (ms) de cada passo
+                           nesta imagem (total: da imagem lida às deteções e aos avisos);
+      "espera_ms", "latencia_ms" (só no online): da chegada da imagem ao início do processamento e à
+                           publicação das deteções e dos avisos.
 O instante de cada mensagem no MCAP (log_time) é também o da imagem original.
+
+Com a decisão local (grelha e avisos), o registo tem também, por imagem e com o instante da imagem, os
+mesmos tópicos que o online grava (gravacao_online.py), para as mesmas ferramentas lerem os dois:
+  /<grupo>/aviso_faixa, /<grupo>/aviso_saida_faixa, /<grupo>/aviso_colisao   std_msgs/String (JSON)
+  /<grupo>/grelha_local                                                     nav_msgs/OccupancyGrid
 
 Cada processamento com registo cria uma pasta (um "ensaio") com:
   deteccoes.mcap   as mensagens de todos os trechos registados;
@@ -135,24 +145,55 @@ class Registador:
         self.avisos = None          # resumo_avisos.ResumoAvisos do trecho em curso (se houver avisos)
         self._ficheiro = None
         self._escritor = None
-        self._esquema = None
+        self._esquemas = {}         # tipo -> id do esquema no MCAP
+        self._canais = {}           # tópico -> id do canal
 
     @property
     def a_registar(self):
         return self.trecho is not None
 
     def _abrir(self):
-        from mcap.writer import CompressionType
-        from mcap_ros2.writer import Writer
+        from mcap.writer import CompressionType, Writer
         base, n = self.pasta, 2
         while self.pasta.exists():          # nunca escreve por cima de outro ensaio
             self.pasta = base.with_name(f"{base.name}_{n}")
             n += 1
         self.pasta.mkdir(parents=True)
         self._ficheiro = open(self.pasta / "deteccoes.mcap", "wb")
-        # sem compressão, como o "ros2 bag record" por omissão (o registo é pequeno)
+        # sem compressão, como o "ros2 bag record" por omissão (o registo é pequeno); as mensagens são escritas
+        # já serializadas (CDR), como no online (gravacao_online.py)
         self._escritor = Writer(self._ficheiro, compression=CompressionType.NONE)
-        self._esquema = self._escritor.register_msgdef(TIPO_MENSAGEM, DEFINICAO_MENSAGEM)
+        self._escritor.start(profile="ros2", library="registo.py")
+
+    def _canal(self, topico, tipo, definicao):
+        if topico not in self._canais:
+            if tipo not in self._esquemas:
+                self._esquemas[tipo] = self._escritor.register_schema(tipo, "ros2msg", definicao.encode())
+            self._canais[topico] = self._escritor.register_channel(topico, "cdr", self._esquemas[tipo])
+        return self._canais[topico]
+
+    def escrever_mensagem(self, topico, tipo, definicao, dados_cdr, t_ns):
+        """Outra mensagem já serializada (CDR), no trecho em curso (avisos, grelha)."""
+        if not self.a_registar:
+            return
+        self._escritor.add_message(self._canal(topico, tipo, definicao), log_time=int(t_ns), data=dados_cdr,
+                                   publish_time=int(t_ns))
+
+    def registar_decisao(self, resultado, t_ns, grupo="g05", grelha=None, frame="base_link"):
+        """Os avisos e a grelha desta imagem (decisao.DecisaoLocal.atualizar), nos tópicos do online, e o
+        resumo dos avisos do trecho."""
+        if not self.a_registar or resultado is None:
+            return
+        from . import gravacao_online as go
+        for nome, chave in (("aviso_faixa", "faixa"), ("aviso_saida_faixa", "saida"), ("aviso_colisao", "colisao")):
+            texto = json.dumps({"stamp_ns": int(t_ns), **resultado[chave]}, separators=(",", ":"), ensure_ascii=False)
+            self.escrever_mensagem(f"/{grupo}/{nome}", TIPO_MENSAGEM, go.DEFINICAO_STRING, go.cdr_string(texto), t_ns)
+        if grelha is not None and resultado.get("grelha") is not None:
+            g = np.ascontiguousarray(resultado["grelha"], dtype=np.int8)
+            self.escrever_mensagem(f"/{grupo}/grelha_local", "nav_msgs/msg/OccupancyGrid", go.DEFINICAO_GRELHA,
+                                   go.cdr_grelha(t_ns, frame, grelha.res, grelha.largura, grelha.altura,
+                                                 grelha.x_min, grelha.y_min, g.tobytes()), t_ns)
+        self.registar_avisos(resultado, t_ns)
 
     def iniciar_trecho(self, extra=None):
         if self.a_registar:
@@ -185,9 +226,9 @@ class Registador:
         self.trecho["fim_ns"] = max(self.trecho["fim_ns"] or 0, int(t_ns))
         self.trecho["imagens"] += 1
         self.trecho["imagens_por_camara"][str(camara)] = self.trecho["imagens_por_camara"].get(str(camara), 0) + 1
-        self._escritor.write_message(self.topicos[camara], self._esquema,
-                                     {"data": json.dumps(dados, separators=(",", ":"))},
-                                     log_time=int(t_ns), publish_time=int(t_ns))
+        from .gravacao_online import cdr_string
+        self.escrever_mensagem(self.topicos[camara], TIPO_MENSAGEM, DEFINICAO_MENSAGEM + "\n",
+                               cdr_string(json.dumps(dados, separators=(",", ":"))), t_ns)
 
     def terminar_trecho(self):
         """Fecha o trecho em curso; devolve-o (ou None se não tinha imagens)."""
