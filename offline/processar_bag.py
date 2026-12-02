@@ -61,8 +61,9 @@ parser.add_argument("--sem-interface", action="store_true",
                          "terminal (as teclas Espaço e Q funcionam no terminal)")
 parser.add_argument("--trechos", type=str, default=None,
                     help="Registar estes trechos, em segundos desde o início da sessão, ex.: \"10-20,35.5-50,60-\" "
-                         "(\"60-\" = do segundo 60 até ao fim). Sem esta opção, registam-se os trechos gravados "
-                         "no online (os do bag)")
+                         "(\"60-\" = do segundo 60 até ao fim); as imagens fora deles saltam-se (não são "
+                         "processadas) e o processamento acaba no fim do último. Sem esta opção, registam-se os "
+                         "trechos gravados no online (os do bag)")
 parser.add_argument("--registar-tudo", action="store_true",
                     help="Registar todas as imagens do bag (o mesmo que --trechos 0-)")
 parser.add_argument("--pasta-registo", type=str, default=None,
@@ -509,6 +510,7 @@ def tratar_evento_online(msg):
 
 
 estrada_avisada = False
+t_salto = 0.0
 for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     t_atual_ns = msg.log_time_ns
     if msg.channel.topic in (TOPICO_TRECHOS_ONLINE, TOPICO_ESTADO_ONLINE):
@@ -524,14 +526,29 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
         continue
     t_inicio = time.perf_counter()
     cam = topico_da_camara.get(msg.channel.topic, camaras[0])
-    frame = leitura_bag.imagem_bgr(msg.ros_msg)
-    if frame is None:
-        continue
-    height, width = frame.shape[:2]
     t_msg = msg.log_time.timestamp()
     if start_time_sec == 0:  # bag sem índice: conta-se a partir da primeira imagem
         start_time_sec = t_msg
     t_rel = t_msg - start_time_sec
+    # --trechos: as imagens fora dos trechos pedidos saltam-se sem correr os modelos (em CPU, chegar ao
+    # trecho a processar todas as imagens anteriores demorava muito mais do que o próprio trecho)
+    if trechos_pedidos is not None and info_camara[cam]["topico_imagem"] is not None \
+            and not any(a <= t_rel <= b for a, b in trechos_pedidos):
+        if registador.a_registar:
+            alternar_trecho()
+        if t_rel > trechos_pedidos[-1][1]:
+            break                                       # depois do último trecho pedido: acabou
+        if time.perf_counter() - t_salto > 1.0:
+            t_salto = time.perf_counter()
+            seguinte = next((a for a, _ in trechos_pedidos if a > t_rel), None)
+            print(f"\r{tempo_txt(t_rel)}  ·  fora dos trechos pedidos: a saltar"
+                  + (f" até {tempo_txt(seguinte)}" if seguinte is not None else "") + " (sem processar)".ljust(20),
+                  end="", flush=True)
+        continue
+    frame = leitura_bag.imagem_bgr(msg.ros_msg)
+    if frame is None:
+        continue
+    height, width = frame.shape[:2]
     if info_camara[cam]["topico_imagem"] is None:
         info_camara[cam]["topico_imagem"] = msg.channel.topic
         info_camara[cam]["imagem"] = {"largura": width, "altura": height}

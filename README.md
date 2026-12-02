@@ -971,7 +971,7 @@ python offline/processar_bag.py <bag>.mcap --camara 5                        # s
 python offline/processar_bag.py <bag>.mcap --pasta-registo outra_pasta       # registos noutra pasta
 ```
 * **Sem opções, os trechos são os do online** (tecla **R** na viagem, 3.7), com os mesmos números e instantes (`Registo: trecho 1 iniciado (trecho do online).`). O estado aparece no indicador vermelho (com janela) ou na linha de progresso (sem janela).
-* **`--trechos`**: só esses, em segundos desde o início da sessão (`60-` = do segundo 60 até ao fim). **`--registar-tudo`** = `--trechos 0-`. **`--sem-interface`** é a forma mais rápida.
+* **`--trechos`**: só esses, em segundos desde o início da sessão (`60-` = do segundo 60 até ao fim). As imagens fora deles **saltam-se** sem correr os modelos (`a saltar até 02:55`) e o processamento acaba no fim do último; sem isto, em CPU, chegar a um trecho a meio da sessão demorava muito mais do que o próprio trecho. **`--registar-tudo`** = `--trechos 0-`. **`--sem-interface`** é a forma mais rápida. O registo só é criado quando o processamento chega a um trecho: terminar (**Q**) antes disso não guarda nada.
 * **Duas câmaras:** um só ensaio, com trechos **comuns** e um tópico por câmara no `deteccoes.mcap`.
 * Fica registado o que foi calculado em cada imagem: desligar um modelo (O/L/E) ou a correção (C) a meio de um trecho fica indicado imagem a imagem.
 * No fim, o terminal mostra a pasta do registo, os trechos e os comandos para os ver (4.8, 4.10).
@@ -1608,7 +1608,7 @@ Antes: o `venv` ativado (4.3); o `processar_bag.py` precisa do bag (4.2); os out
 | | `--corte-linhas X` | fração da imagem ignorada em cima nas linhas, em todas as câmaras (por omissão, o `corte_linhas` de cada câmara: 0.16 na 5, 0.46 na 8, 5.4.8) |
 | | `--conf-estrada X` | confiança mínima da estrada, 0.5 a 1 (classe mais provável) |
 | | `--sem-interface` | sem janela, o mais depressa possível; teclas no terminal |
-| | `--trechos "10-20,35.5-50,60-"` | regista só estes trechos (s desde o início da sessão; sem a opção: os do online) |
+| | `--trechos "10-20,35.5-50,60-"` | regista só estes trechos (s desde o início da sessão; sem a opção: os do online); o resto salta-se sem processar |
 | | `--registar-tudo` | regista todas as imagens do bag, num só trecho (= `--trechos 0-`) |
 | | `--sem-grelha` | sem a grelha local (vista de cima) ao lado do vídeo nem os avisos (nem o seu resumo no registo) (5.4) |
 | | `--pasta-registo <pasta>` | onde guardar os registos (`data/offline`, no repositório) |
