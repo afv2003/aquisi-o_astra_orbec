@@ -1117,6 +1117,7 @@ Cada imagem fica em `docs/referencia/<nome>/anotacoes/<câmara>_<stamp_ns>.json`
 ```bash
 python offline/metricas_referencia.py ref1                 # tabelas + imagens de comparação
 python offline/metricas_referencia.py ref1 --figuras 3     # e copia 3 comparações para docs/img (para o README e o relatório)
+python offline/metricas_referencia.py geral --juntar autoestrada estrada   # o geral a partir de dois conjuntos já calculados
 ```
 Em cada imagem marcada corre o **processamento do `processar_bag.py`** com as opções por omissão (correção, YOLO com as classes de estrada e confiança 0,25, CLRNet, YOLOP) e, para os avisos, a decisão local (`decisao.py`). Os avisos dependem do que veio antes (objetos seguidos e tempo até contacto, memória da faixa ocupada, tipo da linha, aproximação à linha): a decisão passa primeiro pelas imagens **das duas câmaras dos 2 s antes** (lidas do bag; `--contexto-s`, 0 = só a imagem marcada) e só depois pela imagem marcada, como no vídeo. Depois compara:
 
@@ -1131,6 +1132,8 @@ Em cada imagem marcada corre o **processamento do `processar_bag.py`** com as op
 | Colisão | o nível mais grave dos objetos **desta câmara** | matriz, acerto, precisão / recall do alerta (AVISO ou PERIGO) |
 
 Os resultados vão para `docs/referencia/<nome>/metricas.md` (tabelas prontas para a secção Resultados e o relatório) e `metricas.json`; as imagens, para `data/referencia/<nome>/` (`<id>_original.png`, `<id>_referencia.png`, `<id>_processamento.png` e as três lado a lado em `<id>_comparacao.png`). `--figuras N` copia para `docs/img/` as N com mais desacordo nos objetos.
+
+**Por tipo de estrada e geral.** Para ter números por tipo de estrada, faz-se um conjunto para cada tipo (com `--entre` nos trechos desse tipo; p. ex. 50 imagens por câmara em autoestrada e outras 50 em estrada) e calculam-se as métricas de cada um. O geral não se marca nem se processa outra vez: `--juntar` lê as contagens guardadas em cada `metricas.json` (VP, FP e FN dos objetos e das linhas, píxeis da estrada, matrizes dos avisos), soma-as e recalcula as percentagens, como se fosse um só conjunto (não é a média das percentagens). Grava em `docs/referencia/<nome>/metricas.md`, com uma tabela-resumo com uma coluna por conjunto e a do geral.
 
 * **No git:** `docs/referencia/<nome>/` (poucos KB; qualquer pessoa pode recalcular os números) e as figuras usadas em `docs/img/`; não as imagens de `data/referencia/` nem os bags.
 * **Interpretação:** os modelos foram treinados com câmaras viradas para a frente (secção 5): espera-se pior nas laterais, sobretudo nas linhas e na estrada. Marque OCUPADA só até 20 m atrás, senão conta como erro do processamento. A marcação dos avisos é uma estimativa a olho (distâncias de 0,3 m e tempos até contacto não se medem numa imagem): os erros de um nível (PERTO / A_PISAR, AVISO / PERIGO) pesam menos do que os de alerta / sem alerta, que é o que a precisão e o recall do alerta medem. Bags gravados a poucas imagens por segundo dão pouco contexto (o tipo da linha precisa de 2 imagens em 2 s).
@@ -1630,6 +1633,7 @@ Antes: o `venv` ativado (4.3); o `processar_bag.py` precisa do bag (4.2); os out
 | | `--imagem N` | abrir na imagem N |
 | `python offline/metricas_referencia.py <nome>` (4.11) | `--figuras N` | copia N comparações para `docs/img` |
 | | `--sem-imagens` | só as métricas, sem gravar as imagens |
+| | `--juntar A B ...` | não processa: junta as métricas já calculadas dos conjuntos A, B, ... em `<nome>` (o geral) |
 
 **Modo online (Linux, Docker)**
 
