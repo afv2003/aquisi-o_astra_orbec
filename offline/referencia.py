@@ -66,7 +66,7 @@ def id_imagem(camara, stamp_ns):
 
 # --------------------------------------------------------------------------- amostra
 def _caminho_guardado(bag):
-    bag = Path(bag).resolve()
+    bag = Path(bag).absolute()        # sem resolver ligações simbólicas: guarda-se o caminho pedido
     try:
         return bag.relative_to(caminhos.RAIZ).as_posix()
     except ValueError:
@@ -84,9 +84,11 @@ def encontrar_bag(info):
     return None
 
 
-def criar_amostra(nome, bags, n, camaras=None, semente=1, intervalo_min_s=2.0):
+def criar_amostra(nome, bags, n, camaras=None, semente=1, intervalo_min_s=2.0, janela=None):
     """Escolhe n imagens ao acaso (com a semente indicada, para se poder repetir), metade de cada câmara,
-    com pelo menos intervalo_min_s entre imagens da mesma câmara (para não serem quase iguais)."""
+    com pelo menos intervalo_min_s entre imagens da mesma câmara (para não serem quase iguais).
+    janela: [(a, b)] em s desde o início da sessão (o início do bag, como no processar_bag.py --trechos):
+    só as imagens dentro delas (ex. o pedaço de vídeo da demonstração)."""
     candidatas, info_bags, calib = {}, [], {}
     for bag in bags:
         bag = Path(bag)
@@ -99,9 +101,11 @@ def criar_amostra(nome, bags, n, camaras=None, semente=1, intervalo_min_s=2.0):
             cams = {c: t for c in ("5", "8") for t in (f"/camara{c}/image_raw/compressed",)}
         cams = {c: t for c, t in cams.items() if not camaras or c in camaras}
         info_bags.append({"nome": bag.name, "caminho": _caminho_guardado(bag), "camaras": cams})
-        inicio = None
+        inicio = leitura_bag.intervalo_do_bag(bag)[0] if indice else None
         for m in leitura_bag.ler_mensagens(bag, list(cams.values()), indice):
             inicio = m.log_time_ns if inicio is None else inicio
+            if janela and not any(a <= (m.log_time_ns - inicio) / 1e9 <= b for a, b in janela):
+                continue
             cam = next(c for c, t in cams.items() if t == m.channel.topic)
             candidatas.setdefault(cam, []).append((bag.name, m.log_time_ns, (m.log_time_ns - inicio) / 1e9))
         for cam in cams:
@@ -128,7 +132,7 @@ def criar_amostra(nome, bags, n, camaras=None, semente=1, intervalo_min_s=2.0):
         escolhidas += [{"id": id_imagem(cam, t_ns), "bag": b, "camara": cam, "stamp_ns": int(t_ns),
                         "t_s": round(t_s, 2)} for b, t_ns, t_s in sorted(tomadas)]
     amostra = {"nome": nome, "criado_em": datetime.datetime.now().isoformat(timespec="seconds"),
-               "semente": semente, "intervalo_min_s": intervalo_min_s, "bags": info_bags,
+               "semente": semente, "intervalo_min_s": intervalo_min_s, "janela_s": janela, "bags": info_bags,
                "calibracao": calib, "corrigida": bool(calib), "imagens": escolhidas}
     pasta(nome).mkdir(parents=True, exist_ok=True)
     (pasta(nome) / "anotacoes").mkdir(exist_ok=True)
