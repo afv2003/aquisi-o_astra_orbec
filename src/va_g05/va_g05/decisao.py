@@ -113,7 +113,8 @@ class DecisaoLocal:
                                                           g.mascara_carro(cam, largura_img, altura_img),
                                                           estrada=mascara_estrada)
                 self.tipos.juntar(lado, tipo, t_ns)
-        aviso_faixa.juntar_tipo(faixa, {l: self.tipos.tipo(l, t_ns) for l in aviso_faixa.LADOS})
+        aviso_faixa.juntar_tipo(faixa, {l: self.tipos.tipo(l, t_ns) for l in aviso_faixa.LADOS},
+                                {l: self.tipos.idade(l, t_ns) for l in aviso_faixa.LADOS})
         # linhas e, sem elas, a berma (grelha) e a estrada da parte 2
         saida = self.saida.avaliar(self.faixas, t_ns, faixa, estrada, g, atual, veiculos)
         colisao = aviso_colisao.avaliar(objetos, faixas, self.p_colisao, self.p_faixa, g.carro, self.alturas)
