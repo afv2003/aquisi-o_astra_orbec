@@ -322,6 +322,9 @@ metadados = {
                     for c in camaras}},
         "estrada": {"nome": nome_modelo["estrada"], "carregado": carregado["estrada"],
                     "confianca_minima": args.conf_estrada},
+        # GPU (CUDA), GPU (DirectML) ou CPU: o que ficou de facto em uso (como no resumo do online)
+        "dispositivo": {k: getattr(d, "dispositivo", None) for k, d in
+                        (("objetos", detetor_objetos), ("linhas", detetor_linhas), ("estrada", detetor_estrada))},
     },
     "trechos_pedidos": args.trechos,
 }
