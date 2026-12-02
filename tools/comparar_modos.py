@@ -112,7 +112,9 @@ def comparar(on, off, resumo_on, ensaio_off, inicio, grupo):
     for c in sorted(set(det_on) | set(det_off)):
         don, doff = det_on.get(c, {}), det_off.get(c, {})
         stamps_off = sorted(doff)
-        dur = (stamps_off[-1] - stamps_off[0]) / 1e9 if len(stamps_off) > 1 else None
+        # tempo com vídeo: sem os intervalos entre trechos gravados (mais de 1 s sem imagens)
+        saltos = [b - a for a, b in zip(stamps_off, stamps_off[1:])]
+        dur = sum(x for x in saltos if x <= 10**9) / 1e9 if saltos else None
         d_on = desemp_on.get(c) or {}
         lat_on = estat([d.get("latencia_ms") for d in don.values()])
         tot_on = estat([(d.get("tempos_ms") or {}).get("total") for d in don.values()])
@@ -147,7 +149,9 @@ def comparar(on, off, resumo_on, ensaio_off, inicio, grupo):
     res["tempos_ms"] = {"offline": t_off, "online": t_on}
     disp = {k: v.get("dispositivo") for k, v in ((resumo_on or {}).get("modelos") or {}).items()}
     md.append(f"\nOnline: {', '.join(f'{k} {v}' for k, v in disp.items()) or '—'}; com janela: "
-              f"{(resumo_on or {}).get('com_interface')}. Offline: com janela: {proc_off.get('com_interface')}; "
+              f"{(resumo_on or {}).get('com_interface')}. Offline: "
+              + "".join(f"{k} {v}, " for k, v in (((ensaio_off or {}).get("modelos") or {}).get("dispositivo") or {}).items())
+              + f"com janela: {proc_off.get('com_interface')}; "
               f"{proc_off.get('imagens_por_segundo_real', '—')} imagens/s reais (todas as imagens, as duas câmaras).\n")
 
     # 2. deteções nas mesmas imagens

@@ -97,9 +97,16 @@ class Fonte:
                      if c.get("topico_imagem")}
         ts = self.ensaio.get("trechos") or []
         self.inicio_ns = self.inicio_ns or min((t["inicio_ns"] for t in ts), default=0)
-        self.trechos = [(t["n"], (t["inicio_ns"] - self.inicio_ns) / 1e9, (t["fim_ns"] - self.inicio_ns) / 1e9)
-                        for t in ts]
-        self.intervalos = [(t["inicio_ns"], t["fim_ns"]) for t in ts]
+        # um trecho pedido (--trechos) pode atravessar um intervalo sem vídeo (entre dois trechos gravados no
+        # online): divide-se onde as imagens param mais de 1 s, para a frequência e as figuras não o contarem
+        partes = tempo_com_imagens(sorted({t for d in registo.ler_deteccoes(self.registo).values() for t in d}))
+        self.intervalos, self.trechos = [], []
+        for t in ts:
+            for a, b in partes:
+                a, b = max(a, t["inicio_ns"]), min(b, t["fim_ns"])
+                if a < b:
+                    self.intervalos.append((a, b))
+                    self.trechos.append((t["n"], (a - self.inicio_ns) / 1e9, (b - self.inicio_ns) / 1e9))
 
     def mensagens(self, topicos):
         """As mensagens destes tópicos, por ordem do instante (as imagens antes das deteções da mesma)."""
@@ -116,6 +123,17 @@ class Fonte:
         if outros:
             fontes.append(leitura_bag.ler_mensagens(self.registo, outros, leitura_bag.bag_tem_indice(self.registo)))
         yield from heapq.merge(*fontes, key=lambda m: m.log_time_ns)
+
+
+def tempo_com_imagens(stamps, salto_ns=10**9):
+    """Os intervalos [a, b] (ns) com imagens: corta onde passa mais de salto_ns sem nenhuma."""
+    partes = []
+    for t in stamps:
+        if partes and t - partes[-1][1] <= salto_ns:
+            partes[-1][1] = t
+        else:
+            partes.append([t, t])
+    return [(a, b) for a, b in partes]
 
 
 def encontrar_bag(info):
@@ -193,10 +211,17 @@ def figura_tempos(tempos, trechos, destino, titulo, tipo):
         t = np.array([x[0] for x in v])
         if not len(t):
             continue
-        bordas = np.arange(np.floor(t.min()), np.ceil(t.max()) + 1, 1.0)
-        n, _ = np.histogram(t, bordas)
-        dentro = n > 0                                     # sem os segundos entre trechos
-        a1.plot(bordas[:-1][dentro] + 0.5, n[dentro], ".-", ms=3, lw=1, color=cores.get(c), label=f"câmara {c}")
+        # janelas de 1 s inteiras dentro de cada trecho (as de fora ou a meio de um corte contariam menos);
+        # a linha interrompe-se entre trechos
+        xs, ys = [], []
+        for _, ta, tb in (trechos or [(None, float(t.min()), float(t.max()))]):
+            bordas = np.arange(ta, tb - 1 + 1e-9, 1.0)
+            if len(bordas) < 2:
+                continue
+            n, _ = np.histogram(t, np.append(bordas, bordas[-1] + 1))
+            xs += list(bordas + 0.5) + [np.nan]
+            ys += list(n) + [np.nan]
+        a1.plot(xs, ys, ".-", ms=3, lw=1, color=cores.get(c), label=f"câmara {c}")
         tot = np.array([x[1] if x[1] is not None else np.nan for x in v], dtype=float)
         a2.plot(t, tot, ".", ms=2, color=cores.get(c), alpha=0.6, label=f"câmara {c}: tempo de processamento")
         lat = np.array([x[2] if x[2] is not None else np.nan for x in v], dtype=float)
