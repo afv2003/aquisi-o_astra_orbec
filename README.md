@@ -193,9 +193,27 @@ O tempo médio por imagem mede o processamento antes do desenho. O ritmo efetivo
 | A3 CPU, com janela | 41,1 / 117,1 / 125,9 / 2,9 | 289,8 | 1,72 / 1,73 | 9,2 / 8,9 | 337,8 / 392,2 · 337,8 / 428,3 |
 | A4 CPU, sem janela | 41,5 / 105,1 / 125,6 / 2,9 | 277,7 | 1,80 / 1,80 | 8,9 / 8,6 | 314,3 / 379,3 · 315,3 / 387,3 |
 
-**Comparação no mesmo PC.** Nos pares A1/B1 a A4/B4, `tools/comparar_modos.py` emparelhou as imagens pela câmara e pelo instante. Nas janelas comuns, o online processou **41,1–42,6 %** das imagens do vídeo em GPU (900–940 s) e **5,3–6,0 %** em CPU (900–910 s). Nas imagens comuns em GPU, o número de linhas coincidiu em **100 %** e o de objetos em pelo menos **99,2 %**.
+**Comparação no mesmo PC.** O `tools/comparar_modos.py` emparelhou as deteções pela câmara e pelo carimbo da imagem. A fração do vídeo usa como denominador as imagens do registo offline na janela comum. Na tabela online anterior, a percentagem usa as imagens que chegaram ao nó de perceção. A1/B1 e A2/B2 usam GPU, A3/B3 e A4/B4 usam CPU. Os pares ímpares foram executados com janela.
 
-Em A2/B2, os estados coincidiram em **99,6–99,9 %** na mudança de faixa, **90,1–91,6 %** na saída de faixa e **95,5 %** na colisão. Houve **18** inícios de alerta de colisão em offline e **11** em online. Os episódios podem fundir-se ou fragmentar-se entre modos. Nas subamostras CPU, a concordância dos estados de colisão foi de **81,8–85,7 %**.
+| Par | Janela (s) | Imagens em comum | Fração do vídeo processada (câm. 5 / 8) | Mesmo estado de colisão |
+|---|---:|---:|---:|---:|
+| A1/B1 | 900–940 | 774 | 41,5 / 41,1 % | 94,3 % |
+| A2/B2 | 900–940 | 794 | 42,6 / 42,1 % | 95,5 % |
+| A3/B3 | 900–910 | 33 | 5,7 / 5,3 % | 81,8 % |
+| A4/B4 | 900–910 | 35 | 6,0 / 5,7 % | 85,7 % |
+
+Nas imagens comuns em GPU, a contagem de linhas coincidiu em **100 %** e a de objetos em pelo menos **99,2 %**. Em A2/B2, os estados coincidiram em **99,6–99,9 %** na mudança de faixa e em **90,1–91,6 %** na saída de faixa. Os ensaios CPU têm menos imagens em comum e cobrem apenas 900–910 s. A saída de faixa pela berma aos 911,3–914,7 s pertence à demonstração e fica fora da janela comparada em CPU.
+
+**Inícios de alerta em A2/B2 (GPU sem janela, 900–940 s).**
+
+| Aviso | Offline B2 | Online A2 | Inícios offline sem par |
+|---|---:|---:|---:|
+| Mudança de faixa à esquerda | 3 | 3 | 0 |
+| Mudança de faixa à direita | 2 | 2 | 0 |
+| Saída de faixa à direita | 3 | 4 | 0 |
+| Colisão | 18 | 11 | 1 |
+
+Um episódio começa na transição de um estado sem alerta para um estado de alerta. Para cada início offline, o comparador procura um início online entre **1 s antes e 3 s depois**. O mesmo início online pode ser associado a mais de um início offline. Um alerta prolongado num modo pode aparecer dividido em vários episódios no outro. [Procedimento de comparação](#313-rviz-foxglove-e-figuras-para-demonstração)
 
 ### Demonstração dos 900–940 s
 
