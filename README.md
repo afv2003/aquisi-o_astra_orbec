@@ -41,7 +41,7 @@ câmaras 5 e 8 ─▶ usb_cam ─▶ /camara<N>/image_raw ─▶ percecao ─▶
 |---|---|---|---|---|
 | `/camara5/image_raw`, `/camara8/image_raw` | `sensor_msgs/Image` (bgr8, 640×480) | `camara5`, `camara8` | 30 Hz | reliable, volatile, keep last 10 (`usb_cam`); a perceção subscreve em *sensor data* (best effort) |
 | `/camara<N>/image_raw/compressed` | `sensor_msgs/CompressedImage` (JPEG, qualidade 95) | `camara<N>` | 30 Hz | reliable, keep last 10 |
-| `/camara<N>/processamento/dados_deteccoes` | `std_msgs/String` (JSON, com `stamp_ns` da imagem) | — (coordenadas na imagem da câmara) | uma por imagem processada: ~1 Hz por câmara em CPU, ~3–5 Hz por câmara com GPU (duas câmaras; Resultados) | reliable, keep last 10 |
+| `/camara<N>/processamento/dados_deteccoes` | `std_msgs/String` (JSON, com `stamp_ns` da imagem) | — (coordenadas na imagem da câmara) | uma por imagem processada (na reprodução medida, ~1,7–1,8 Hz por câmara em CPU e ~11,7–12,7 Hz em GPU, com duas câmaras; Resultados) | reliable, keep last 10 |
 | `/g05/grelha_local` | `nav_msgs/OccupancyGrid` (0,2 m; x −30 a 10 m, y −10 a 10 m) | `base_link` | uma por imagem processada | reliable, keep last 10 |
 | `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao` | `std_msgs/String` (JSON, com `stamp_ns`) | — (posições no `base_link`) | uma por imagem processada | reliable, keep last 10 |
 | `/tf_static` | `tf2_msgs/TFMessage` | `base_link` → `camara<N>_link` → `camara<N>` | uma vez, no arranque | transient local |
@@ -123,18 +123,34 @@ O UFLDv2 procura as linhas em posições fixas, pensadas para uma câmara virada
 
 ![Deslocamento da correção da distorção](docs/img/calibracao_deslocamento.png)
 
-**Frequência e tempo por imagem** (o mesmo pedaço, 900–940 s, as duas câmaras; offline num portátil com RTX 3050 Ti Laptop e Ryzen 9 6900HX):
+**Frequência em offline nos dois PCs.** Medições de 02/12 com os portáteis ligados à corrente e as duas câmaras do mesmo bag. Os ensaios GPU cobrem 900–940 s (~31,4 s de vídeo nos trechos 13 e 14), e os de CPU, 900–910 s. Os registos confirmam CUDA nos três modelos nas corridas GPU.
 
-| Offline | Objetos | Linhas | Estrada | Decisão | **Total por imagem** | **Imagens/s (duas câmaras)** |
-|---|---|---|---|---|---|---|
-| GPU, sem janela | 23 ms | 24 ms | 49 ms | 4 ms | **105 ms** | **9,3** |
-| GPU, com janela | 23 ms | 28 ms | 52 ms | 5 ms | 112 ms (+56 ms de desenho) | 6,0 |
-| CPU, sem janela | 80 ms | 187 ms | 232 ms | 5 ms | **510 ms** | **1,95** |
-| CPU, com janela | 75 ms | 182 ms | 243 ms | 5 ms | 512 ms (+66 ms de desenho) | 1,7 |
+O PC do Alexandre reportou 16 CPUs lógicas, 14 GiB de RAM e 6141 MiB de VRAM com o controlador NVIDIA 595.99.02. O PC do Rodrigo usou o controlador NVIDIA 581.29.
 
-O vídeo tem 60 imagens/s (2 × 30): o offline processa todas ao seu ritmo; o online, ao ritmo do vídeo, só as que consegue (com estes tempos, ~1 em cada 6 de cada câmara na GPU). GPU e CPU dão praticamente as mesmas deteções (linhas iguais em todas as imagens; o mesmo número de objetos em 99 %). O online (as mesmas medições, latência e imagens perdidas) e a comparação online vs offline (`tools/comparar_modos.py`): *por preencher (medições em curso)*.
+| Offline | Rodrigo · Windows, Ryzen 9 6900HX, RTX 3050 Ti Laptop (4 GB) | Alexandre · Ubuntu, Ryzen 7 7840HS, RTX 4050 Laptop (6 GB) |
+|---|---|---|
+| GPU, com janela | 106,0 ms · 6,33 img/s | 38,8 ms · 16,50 img/s |
+| GPU, sem janela | 105,5 ms · **9,21 img/s** | 38,0 ms · **25,75 img/s** |
+| CPU, com janela | 541,3 ms · 1,64 img/s | 243,7 ms · 3,68 img/s |
+| CPU, sem janela | 485,1 ms · **2,04 img/s** | 250,1 ms · **3,98 img/s** |
 
-![Tempo por imagem e frequência](docs/img/frequencia_offline.png)
+O tempo médio por imagem exclui o desenho. A frequência efetiva soma as duas câmaras e inclui a janela, quando ativa. Sem janela, o PC do Alexandre processou **2,80×** mais imagens/s em GPU e **1,95×** em CPU. As medições comparam os dois PCs e os respetivos ambientes de software. No Rodrigo, em 599 imagens comuns às corridas sem janela, CPU e GPU devolveram o mesmo número de linhas em 599 e o mesmo número de objetos em 593. A diferença máxima na área circulável foi de 0,049 pontos percentuais.
+
+![Tempo por imagem e frequência offline nos dois PCs](docs/img/frequencia_offline.png)
+
+**Reprodução online no Docker (Alexandre, ramo `Main-2`, commit `65fae16`).** O mesmo bag, duas câmaras, trecho 900–940 s a 1×. As latências são da chegada da imagem à perceção até à publicação das deteções.
+
+| Corrida | Objetos / linhas / estrada / decisão (ms) | Total (ms) | img/s (5 / 8) | % das recebidas processadas (5 / 8) | Latência mediana / p95 (ms), câmaras 5 e 8 |
+|---|---|---:|---|---|---|
+| A1 GPU, com janela | 7,3 / 10,0 / 18,8 / 1,9 | 39,9 | 12,35 / 12,29 | 42,4 / 41,6 | 56,9 / 74,5 · 56,3 / 75,5 |
+| A2 GPU, sem janela | 7,4 / 10,0 / 18,0 / 1,9 | 39,0 | **12,67 / 12,61** | 44,7 / 43,8 | 57,6 / 75,7 · 55,7 / 75,0 |
+| A3 CPU, com janela | 41,1 / 117,1 / 125,9 / 2,9 | 289,8 | 1,72 / 1,73 | 9,2 / 8,9 | 337,8 / 392,2 · 337,8 / 428,3 |
+| A4 CPU, sem janela | 41,5 / 105,1 / 125,6 / 2,9 | 277,7 | 1,80 / 1,80 | 8,9 / 8,6 | 314,3 / 379,3 · 315,3 / 387,3 |
+| A5 GPU, sem janela e sem gravar | 7,1 / 9,9 / 17,9 / 1,7 | 38,2 | 11,67 / 11,80 | 59,2 / 54,6 | 59,2 / 94,5 · 57,7 / 92,8 |
+
+Em A5 chegaram menos imagens ao nó (19,73 / 21,61 img/s, contra 28,40 / 28,82 em A2). A maior fração das recebidas coexistiu com uma frequência de deteção inferior.
+
+**Online vs offline no mesmo PC** (`tools/comparar_modos.py`, pares A1/B1 a A4/B4). O offline analisou o vídeo ao seu ritmo. Na janela comum, o online processou **41,1–42,6 %** das imagens do vídeo em GPU (900–940 s) e **5,3–6,0 %** em CPU (900–910 s). Nas imagens comuns em GPU, o número de linhas coincidiu em 100 % e o de objetos em pelo menos 99,2 %. Em A2/B2, os estados coincidiram em 99,6–99,9 % na mudança de faixa, 90,1–91,6 % na saída de faixa e 95,5 % na colisão. Nesse par observaram-se 18 inícios de alerta de colisão em offline e 11 em online. Os episódios podem fundir-se ou fragmentar-se entre modos. Nas subamostras CPU, a concordância dos estados de colisão foi de 81,8–85,7 %.
 
 **Funcionamento ao longo do tempo** (`tools/figura_bag.py`, 3.13): os avisos em cada imagem do pedaço da demonstração (900–940 s, trechos 13 e 14, estrada com ultrapassagens).
 
@@ -856,8 +872,8 @@ pip install -r requirements.txt
 Todas as opções: 6.1.
 
 ### 4.5 Desempenho e GPU
-* **CPU** (Ryzen 9 6900HX): objetos ~80 ms, linhas ~185 ms, estrada ~235 ms; ~2 imagens/s (as duas câmaras). O vídeo não perde imagens, só passa mais devagar.
-* **GPU** (RTX 3050 Ti Laptop): objetos ~23 ms, linhas ~24 ms, estrada ~49 ms, decisão ~4 ms; ~9 imagens/s sem janela, ~6 com janela (o desenho custa ~55 ms). Medições: Resultados. Num portátil, ligado à corrente (com bateria, a GPU fica muito mais lenta).
+* **CPU** (Ryzen 9 6900HX, sem janela): objetos ~73 ms, linhas ~179 ms, estrada ~224 ms, cerca de 2 imagens/s nas duas câmaras. O offline processa as imagens ao seu ritmo.
+* **GPU** (RTX 3050 Ti Laptop, sem janela): objetos ~24 ms, linhas ~24 ms, estrada ~48 ms, decisão ~5 ms. Em corrente, 9,21 imagens/s sem janela e 6,33 com janela. A comparação dos dois PCs está em [Resultados](#resultados).
 
 **Usar a GPU NVIDIA:**
 1. `nvidia-smi`: veja `CUDA Version`.
