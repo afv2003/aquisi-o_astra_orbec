@@ -2,11 +2,11 @@
 
 **G5 · Projeto 3 · Câmaras laterais.** Duas Orbbec Astra no tejadilho do ATLASCAR2, viradas para trás, detetam objetos, linhas e área circulável. A perceção produz uma grelha local e três avisos: mudança de faixa, saída de faixa e colisão.
 
-[Como correr](#como-correr) · [Resultados](#resultados) · [Demonstração](#demonstração) · [Guia completo](#índice)
+[Como correr](#como-correr) · [Funcionalidades/Resultados](#funcionalidadesresultados) · [Guia completo](#índice)
 
 | Sensor | Posição no carro | Driver ROS 2 | Saídas | Equipa |
 |---|---|---|---|---|
-| 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | tejadilho, ~10 cm atrás dos retrovisores (x 1,55 m, y ±0,60 m, z 1,75 m no `base_link`), viradas para trás, ~20° para fora e ~16° para baixo (medidos no vídeo, 5.4.8; `src/va_g05/config/montagem_camaras.yaml`) | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
+| 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | tejadilho, ~10 cm atrás dos retrovisores [(x,y,z) = (1,55;±0,60;1,75) m no `base_link`], viradas para trás, ~20° para fora e ~16° para baixo (medidos manualmente; `src/va_g05/config/montagem_camaras.yaml`) | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
 
 ## Visão rápida
 
@@ -21,13 +21,33 @@
 | `visualizador` (perfil `visualizador`) | `src/va_g05/va_g05/visualizador.py` | as imagens, as deteções, a grelha, os avisos, o painel, o planeador | a janela; `/processamento/comando` (teclas); `/camara<N>/processamento/imagem_anotada` |
 | `gravador`, `foxglove`, `rviz` (perfis `gravar`, `foxglove`, `rviz`) | `ros2 bag record`, `foxglove_bridge`, `rviz2` | os resultados | `data/g05_resultados_<data_hora>/`, `ws://localhost:8765`, a janela do RViz |
 
+#### Fluxo de dados no Docker
+
+As imagens podem vir das câmaras ou de um ficheiro gravado. Em ambos os casos, chegam à perceção pelos mesmos tópicos ROS.
+
+```mermaid
+flowchart TD
+    LIVE["Ao vivo<br/>Câmaras 5 e 8 → usb_cam"]
+    BAG["Em reprodução<br/>Ficheiro MCAP → reprodutor"]
+    IMG["Imagens das câmaras<br/>/camara5/image_raw · /camara8/image_raw"]
+    P["Perceção<br/>Deteta objetos, linhas e área circulável"]
+    W["Avisos<br/>Mudança de faixa, saída de faixa e colisão"]
+    G["Grelha de ocupação<br/>/g05/grelha_local"]
+    A["Planeador A*"]
+    R["Caminho proposto e estado<br/>/g05/caminho_local · /g05/estado"]
+
+    LIVE --> IMG
+    BAG --> IMG
+    IMG --> P
+    P --> W
+    P --> G
+    G --> A
+    A --> R
 ```
-câmaras 5 e 8 ─▶ usb_cam ─▶ /camara<N>/image_raw ─▶ percecao ─▶ /g05/grelha_local ─▶ planeador A* ─▶ /g05/caminho_local, /g05/estado
- (ou um bag ─▶ reprodutor)                          │  (deteções,   ─▶ /g05/aviso_faixa, /g05/aviso_saida_faixa, /g05/aviso_colisao
-                                                    │   avisos, TF) ─▶ /tf_static (base_link → camara<N>_link → camara<N>)
-                                                    └─▶ data/g05_camaras_<data_hora>/ (vídeo em JPEG + deteções, só nos trechos)
-                                    visualizador, RViz, Foxglove ◀── todos os tópicos
-```
+
+- **Referenciais.** A perceção publica em `/tf_static` a posição e a orientação das câmaras em relação ao carro (`base_link`).
+- **Visualização.** O visualizador, o RViz e o Foxglove leem os tópicos necessários para mostrar as imagens, a grelha, os avisos ou o caminho.
+- **Gravação.** Nos trechos selecionados, o sistema guarda as imagens originais em JPEG e os resultados num ficheiro `.mcap`.
 
 ### Tópicos
 
@@ -59,27 +79,69 @@ O bag reproduz-se com o perfil `reproduzir` (`bash scripts/online.sh --bag <bag.
 ### Como correr
 
 ```bash
-docker compose build                                    # a imagem (uma vez; ONNX_PKG no .env para a GPU, 3.3)
-bash scripts/online.sh 5 8                              # ao vivo: câmaras + perceção + planeador + janela (3.6)
-bash scripts/online.sh --bag data/<sessão>/<bag>.mcap   # reprodução de um bag, sem câmaras (3.11)
-docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src   # testes (1.7; o mesmo do CI)
-python offline/processar_bag.py data/<sessão>/<bag>.mcap                   # offline, no venv (secção 4)
+docker compose build # a imagem (uma vez; ONNX_PKG no .env para a GPU, 3.3)
+bash scripts/online.sh 5 8 # ao vivo: câmaras + perceção + planeador + janela (3.6)
+bash scripts/online.sh --bag data/<sessão>/<bag>.mcap # reprodução de um bag, sem câmaras (3.11)
+docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src # testes (1.7; o mesmo do CI)
+python offline/processar_bag.py data/<sessão>/<bag>.mcap # offline, no venv (secção 4)
 ```
 
 ### Dados
 
-| Bag | Conteúdo | Onde |
+| Bag | Conteúdo | Destino |
 |---|---|---|
-| `g05_camaras_<data_hora>[_<percurso>]/g05_camaras_<data_hora>_0.mcap` | vídeo das duas câmaras (JPEG), deteções, grelha, avisos, planeador, `/tf_static`, só nos trechos; `resumo_online.json` | `data/` no PC do carro (ou o disco externo, `DADOS` no `.env`); para o offline, copiado com verificação (4.2) |
+| `g05_camaras_<data_hora>[_<percurso>]/g05_camaras_<data_hora>_0.mcap` | vídeo das duas câmaras (JPEG), deteções, grelha, avisos, planeador, `/tf_static`, só nos trechos; `resumo_online.json` | `data/` no PC (ou o disco externo, `DADOS` no `.env`); para o offline, copiado com verificação (4.2) |
 | `g05_resultados_<data_hora>/` | só os resultados (`ros2 bag record`: grelha, avisos, caminho, TF, deteções), com `--gravar` | `data/` |
 
 Os bags não vão para o GitHub (`data/` está no `.gitignore`).
 
-## Resultados
+<a name="funcionalidades"></a>
 
-Sessão real de 27/11 (19 min 45 s de sessão, **11 min 54 s de vídeo** em 16 trechos). A avaliação usa o trecho 3 como autoestrada e os restantes como estrada. A aquisição foi feita em modo de só gravação. Os resultados de perceção foram obtidos depois, em reprodução no Docker e em offline. O relógio de aquisição tinha um desvio reportado de +1,21 s face ao NTP. Os tempos relativos usam os carimbos do próprio bag.
+## Funcionalidades/Resultados
 
-**Deteção e avisos face a uma referência marcada à mão** (`offline/metricas_referencia.py`, 4.11): 200 imagens escolhidas ao acaso, 50 por câmara em autoestrada e 50 por câmara em estrada, marcadas por inspeção visual (objetos, linhas, área circulável e o estado dos quatro avisos do lado da câmara); avisos com 2 s de vídeo antes de cada imagem.
+### Calibração e montagem
+
+As duas câmaras são calibradas individualmente. A correção da distorção é aplicada antes das deteções, tanto na reprodução no Docker como no offline. A posição e a orientação das câmaras permitem projetar as deteções no referencial do carro (`base_link`). O erro RMS de reprojeção foi de **0,48 px** na câmara 5 (38 fotografias) e **0,46 px** na câmara 8 (44 fotografias). [Calibração e montagem](#2-preparação-calibração-das-câmaras)
+
+Na zona coberta pelo xadrez, a distorção estimada chega a cerca de **10 px** na câmara 5 e **15 px** na câmara 8, em 640 × 480. Na câmara 8, a componente tangencial manteve-se estável na reamostragem das fotografias. A assimetria é compatível com um ligeiro desalinhamento entre a lente e o sensor.
+
+![Deslocamento da correção da distorção](docs/img/calibracao_deslocamento.png)
+
+### Aquisição e gravação no veículo
+
+O ROS 2 recebe as imagens das câmaras 5 e 8 e guarda os trechos selecionados em MCAP, com o vídeo em JPEG e os instantes da sessão. Na sessão de **27/11**, foram gravados **16 trechos**, num total de **11 min 54 s de vídeo** ao longo de **19 min 45 s**. A sessão foi captada em modo de só gravação e analisada depois em reprodução no Docker e em offline. O relógio de aquisição tinha um desvio reportado de **+1,21 s** face ao NTP. Os tempos relativos usam os carimbos do próprio bag. [Gravação e verificação do relógio](#39-o-que-é-gravado)
+
+### Perceção, grelha e avisos
+
+O **YOLOv8n** deteta objetos, o **CLRNet** deteta linhas pintadas e o **YOLOP** identifica a área circulável. As deteções alimentam uma grelha de ocupação à volta do carro e três avisos.
+
+- **Mudança de faixa.** Indica a ocupação da faixa adjacente, incluindo veículos em aproximação ou no ângulo morto. O tipo de linha informa se a mudança é permitida quando há informação suficiente.
+- **Saída de faixa.** Estima a distância à marcação ou, quando serve de limite, à berma da área circulável.
+- **Colisão.** Acompanha os veículos entre imagens e usa o tempo estimado até contacto para sinalizar a aproximação.
+
+![Deteções, grelha de ocupação e avisos no trecho 13](docs/img/percecao_avisos_trecho13.png)
+
+*No trecho 13, a faixa esquerda está ocupada e o sistema dá um aviso de colisão com tempo estimado até contacto de 2,3 s.*
+
+### Reprodução no Docker e planeamento
+
+O Docker pode ler o bag real e executar os mesmos nós de perceção sem ligar as câmaras. O planeador **A\*** recebe a grelha e publica um caminho local e o respetivo estado. O caminho pode ser inspecionado no RViz ou no Lichtblick. No exemplo, o caminho avança por uma zona cinzenta à frente do carro. As câmaras laterais olham para trás e a configuração do planeador aceita células desconhecidas. [Reprodução no Docker](#311-reproduzir-um-bag-no-docker-sem-câmaras) · [Visualização no Lichtblick](#3131-grelha-e-caminho-no-lichtblick)
+
+![Grelha de ocupação e caminho A* no Lichtblick](docs/img/planeador_astar_900_940.png)
+
+*Trecho 14, aos 930,5 s da sessão. A linha roxa mostra o caminho que o A\* calculou a partir da grelha.*
+
+### Processamento e consulta offline
+
+O offline processa as imagens dos trechos selecionados ao seu próprio ritmo. Os registos permitem **rever ou exportar o vídeo anotado em MP4** e **juntar dois ensaios de uma câmara** num registo de duas câmaras. Na aba **Resumo** da GUI, podem consultar-se as deteções, as frequências e os alertas por trecho e câmara. Na aba **Percurso**, o utilizador marca o trajeto e os pontos de referência no mapa para acompanhar o vídeo e consultar os intervalos do percurso. [Reprodução e exportação](#48-rever-ou-exportar-um-trecho-reproduzir_registopy) · [GUI de resultados](#410-janela-de-resultados-gui_resultadospy)
+
+![Trajeto marcado na aba Percurso da GUI offline](docs/img/gui_percurso_900_940.png)
+
+*Trajeto desenhado a partir do vídeo no primeiro trecho do ensaio offline. Mapa © [contribuidores do OpenStreetMap](https://www.openstreetmap.org/copyright).*
+
+### Avaliação global das deteções e dos avisos vs referência
+
+A avaliação usa **200 imagens** da sessão de 27/11. São 50 por câmara em autoestrada (trecho 3) e 50 por câmara em estrada (restantes trechos). A referência foi anotada por inspeção visual, com apoio de deteções dos modelos. Inclui objetos, linhas, área circulável, os três avisos e o tipo de linha. Ao avaliar os avisos, o programa processa também os 2 s anteriores a cada imagem. [Metodologia da avaliação](#411-métricas-de-desempenho-com-uma-referência-marcada-à-mão)
 
 | | Autoestrada | Estrada | **Geral (200 imagens)** |
 |---|---|---|---|
@@ -91,62 +153,53 @@ Sessão real de 27/11 (19 min 45 s de sessão, **11 min 54 s de vídeo** em 16 t
 | Saída de faixa: acerto (alarmes falsos) | 41,0 % (0) | 44,9 % (0) | **42,9 % (0)** |
 | Colisão: acerto; alerta precisão / recall | 95,9 %; — / 0 % (4 marcados) | 92,5 %; 100 / 50 % | **94,2 %; 100 / 36 %** |
 
-* Os veículos são quase todos encontrados; os falsos positivos repetem-se: caixas duplicadas em carros estacionados, o suporte do lidar e sinais como "stop sign".
-* As linhas são o ponto fraco (5.1.5, 5.4.8): quase só a mais próxima, muito precisa na autoestrada; na estrada, os lancis contam como erro (regra do CULane).
-* Os avisos falham sobretudo por falta de linhas e pela área circulável: berma larga dada como faixa LIVRE na autoestrada, carros estacionados como OCUPADA em estrada. Na amostra, não houve alarmes falsos de saída de faixa e cinco dos catorze alertas de colisão marcados foram detetados, sem falsos positivos de colisão.
-* Limites da medida: uma sessão, de dia e com tempo seco; marcação a olho.
+- **Objetos.** O YOLO encontra a maioria dos objetos marcados. Entre os falsos positivos recorrentes estão caixas duplicadas em carros estacionados, o suporte do LiDAR e sinais identificados como `stop sign`.
+- **Linhas.** O CLRNet deteta sobretudo a marcação mais próxima do carro. Na autoestrada, as poucas linhas detetadas estão geralmente corretas. Em estrada, sobretudo na câmara 8, os lancis detetados contam como falsos positivos porque a referência de avaliação só inclui linhas pintadas.
+- **Avisos.** A falta de deteções de linhas limita os avisos. Entre os erros observados estão a berma larga dada como faixa livre na autoestrada e os carros estacionados que levam a um estado de faixa ocupada em estrada.
 
-![Referência e processamento](docs/img/referencia_exemplo.jpg)
-*Original | referência | processamento (câmara 5, trecho 3): o carro e a área circulável são encontrados; o CLRNet não vê as linhas nesta imagem.*
+A avaliação abrange uma sessão, de dia e com tempo seco. Os estados dos avisos anotados por inspeção visual têm a incerteza própria dessa observação.
 
-**Linhas: CLRNet vs UFLDv2** (ramo `Extra-Line-Comparison`, as mesmas 200 imagens e o mesmo critério): o CLRNet fica.
+![Imagem original, referência anotada e processamento](docs/img/referencia_exemplo.jpg)
 
-| Modelo (ResNet34, CULane) | Precisão | Recall | F1 | Tempo por imagem (GPU) |
-|---|---|---|---|---|
-| **CLRNet** | **70,4 %** | **17,0 %** | **27,3 %** | **24 ms** |
-| UFLDv2 | 1,2 % | 0,4 % | 0,7 % | 46 ms |
+*Câmara 5, trecho 3. O processamento encontra o carro e a área circulável, mas deixa por detetar as linhas marcadas na referência.*
 
-O UFLDv2 procura as linhas em posições fixas, pensadas para uma câmara virada para a frente: nas câmaras laterais dá linhas em zigue-zague (1 certa em 80).
+<a name="resultados"></a>
 
-![CLRNet vs UFLDv2](docs/img/linhas_clrnet_ufldv2.jpg)
-*Original | CLRNet | UFLDv2 | referência (verde: certa; vermelho: errada).*
+### Frequência e latência
 
-**Calibração** (2.1): erro RMS de 0,48 px (câmara 5, 38 fotos) e 0,46 px (câmara 8, 44 fotos). A lente distorce pouco: até ~10 px (câmara 5) e ~15 px (câmara 8) na zona coberta pelo xadrez, em 640×480. Na câmara 8 a distorção é assimétrica (coeficientes tangenciais estáveis numa reamostragem das fotos): é da lente, não da calibração.
+**Offline.** As medições de 02/12 usaram o bag de 27/11, com os portáteis ligados à corrente. Os ensaios GPU cobrem **900–940 s** (cerca de 31,4 s de vídeo) e os ensaios CPU cobrem **900–910 s**.
 
-![Deslocamento da correção da distorção](docs/img/calibracao_deslocamento.png)
+**PC Rodrigo** - Ryzen 9 6900HX e RTX 3050 Ti Laptop (4096 MiB, driver NVIDIA 581.29).
 
-**Frequência em offline nos dois PCs.** Medições de 02/12 com os portáteis ligados à corrente e as duas câmaras do mesmo bag. Os ensaios GPU cobrem 900–940 s (~31,4 s de vídeo nos trechos 13 e 14), e os de CPU, 900–910 s. Os registos confirmam CUDA nos três modelos nas corridas GPU.
+**PC Alexandre** - Ubuntu, Ryzen 7 7840HS, RTX 4050 Laptop (6141 MiB, driver NVIDIA 595.99.02) e 14 GiB de RAM.
 
-O PC do Alexandre reportou 16 CPUs lógicas, 14 GiB de RAM e 6141 MiB de VRAM com o controlador NVIDIA 595.99.02. O PC do Rodrigo usou o controlador NVIDIA 581.29.
-
-| Offline | Rodrigo · Windows, Ryzen 9 6900HX, RTX 3050 Ti Laptop (4 GB) | Alexandre · Ubuntu, Ryzen 7 7840HS, RTX 4050 Laptop (6 GB) |
+| Offline | Rodrigo · Windows | Alexandre · Ubuntu |
 |---|---|---|
 | GPU, com janela | 106,0 ms · 6,33 img/s | 38,8 ms · 16,50 img/s |
 | GPU, sem janela | 105,5 ms · **9,21 img/s** | 38,0 ms · **25,75 img/s** |
 | CPU, com janela | 541,3 ms · 1,64 img/s | 243,7 ms · 3,68 img/s |
 | CPU, sem janela | 485,1 ms · **2,04 img/s** | 250,1 ms · **3,98 img/s** |
 
-O tempo médio por imagem exclui o desenho. A frequência efetiva soma as duas câmaras e inclui a janela, quando ativa. Sem janela, o PC do Alexandre processou **2,80×** mais imagens/s em GPU e **1,95×** em CPU. As medições comparam os dois PCs e os respetivos ambientes de software. No Rodrigo, em 599 imagens comuns às corridas sem janela, CPU e GPU devolveram o mesmo número de linhas em 599 e o mesmo número de objetos em 593. A diferença máxima na área circulável foi de 0,049 pontos percentuais.
+O tempo médio por imagem mede o processamento antes do desenho. O ritmo efetivo em img/s mede o ciclo e soma as duas câmaras. Com janela, inclui o desenho e a espera da interface. Sem janela, o PC do Alexandre processou **2,80×** mais imagens/s em GPU e **1,95×** em CPU, nos respetivos ambientes de software.
 
 ![Tempo por imagem e frequência offline nos dois PCs](docs/img/frequencia_offline.png)
 
-**Reprodução online no Docker (Alexandre, ramo `Main-2`, commit `65fae16`).** O mesmo bag, duas câmaras, trecho 900–940 s a 1×. As latências são da chegada da imagem à perceção até à publicação das deteções.
+**Reprodução online no Docker.** Medições no PC do Alexandre, nas duas câmaras, entre **900 e 940 s** e a **1×**. A frequência de deteção é medida por câmara. A latência vai da chegada da imagem ao nó de perceção até à publicação das deteções.
 
-| Corrida | Objetos / linhas / estrada / decisão (ms) | Total (ms) | img/s (5 / 8) | % das recebidas processadas (5 / 8) | Latência mediana / p95 (ms), câmaras 5 e 8 |
+| Corrida | Objetos / linhas / estrada / decisão (ms) | Total (ms) | Deteções/s (5 / 8) | % das recebidas processadas (5 / 8) | Latência mediana / p95 (ms), câmaras 5 e 8 |
 |---|---|---:|---|---|---|
 | A1 GPU, com janela | 7,3 / 10,0 / 18,8 / 1,9 | 39,9 | 12,35 / 12,29 | 42,4 / 41,6 | 56,9 / 74,5 · 56,3 / 75,5 |
 | A2 GPU, sem janela | 7,4 / 10,0 / 18,0 / 1,9 | 39,0 | **12,67 / 12,61** | 44,7 / 43,8 | 57,6 / 75,7 · 55,7 / 75,0 |
 | A3 CPU, com janela | 41,1 / 117,1 / 125,9 / 2,9 | 289,8 | 1,72 / 1,73 | 9,2 / 8,9 | 337,8 / 392,2 · 337,8 / 428,3 |
 | A4 CPU, sem janela | 41,5 / 105,1 / 125,6 / 2,9 | 277,7 | 1,80 / 1,80 | 8,9 / 8,6 | 314,3 / 379,3 · 315,3 / 387,3 |
-| A5 GPU, sem janela e sem gravar | 7,1 / 9,9 / 17,9 / 1,7 | 38,2 | 11,67 / 11,80 | 59,2 / 54,6 | 59,2 / 94,5 · 57,7 / 92,8 |
 
-Em A5 chegaram menos imagens ao nó (19,73 / 21,61 img/s, contra 28,40 / 28,82 em A2). A maior fração das recebidas coexistiu com uma frequência de deteção inferior.
+**Comparação no mesmo PC.** Nos pares A1/B1 a A4/B4, `tools/comparar_modos.py` emparelhou as imagens pela câmara e pelo instante. Nas janelas comuns, o online processou **41,1–42,6 %** das imagens do vídeo em GPU (900–940 s) e **5,3–6,0 %** em CPU (900–910 s). Nas imagens comuns em GPU, o número de linhas coincidiu em **100 %** e o de objetos em pelo menos **99,2 %**.
 
-**Online vs offline no mesmo PC** (`tools/comparar_modos.py`, pares A1/B1 a A4/B4). O offline analisou o vídeo ao seu ritmo. Na janela comum, o online processou **41,1–42,6 %** das imagens do vídeo em GPU (900–940 s) e **5,3–6,0 %** em CPU (900–910 s). Nas imagens comuns em GPU, o número de linhas coincidiu em 100 % e o de objetos em pelo menos 99,2 %. Em A2/B2, os estados coincidiram em 99,6–99,9 % na mudança de faixa, 90,1–91,6 % na saída de faixa e 95,5 % na colisão. Nesse par observaram-se 18 inícios de alerta de colisão em offline e 11 em online. Os episódios podem fundir-se ou fragmentar-se entre modos. Nas subamostras CPU, a concordância dos estados de colisão foi de 81,8–85,7 %.
+Em A2/B2, os estados coincidiram em **99,6–99,9 %** na mudança de faixa, **90,1–91,6 %** na saída de faixa e **95,5 %** na colisão. Houve **18** inícios de alerta de colisão em offline e **11** em online. Os episódios podem fundir-se ou fragmentar-se entre modos. Nas subamostras CPU, a concordância dos estados de colisão foi de **81,8–85,7 %**.
 
-### Demonstração
+### Demonstração dos 900–940 s
 
-O intervalo 900–940 s abrange parte dos trechos 13 e 14 da sessão de 27/11, em estrada com ultrapassagens. No registo offline correspondem aos trechos 1 e 2. Para reproduzir o intervalo no Docker, consulte [3.11](#311-reproduzir-um-bag-no-docker-sem-câmaras). Para ver a grelha e o caminho A\* no Lichtblick, consulte [3.13.1](#3131-grelha-e-caminho-no-lichtblick). Para abrir o Resumo e o Percurso, consulte [4.10](#410-janela-de-resultados-gui_resultadospy).
+O excerto abrange parte dos trechos **13 e 14** da sessão real, com ultrapassagens. No registo offline correspondem aos trechos **1 e 2**, disponíveis no Resumo e no Percurso da GUI. [Reprodução no Docker](#311-reproduzir-um-bag-no-docker-sem-câmaras) · [GUI de resultados](#410-janela-de-resultados-gui_resultadospy)
 
 ![Avisos ao longo do tempo](docs/img/avisos_900_940_offline.png)
 
@@ -156,9 +209,40 @@ O intervalo 900–940 s abrange parte dos trechos 13 e 14 da sessão de 27/11, e
 | Saída de faixa (esq. / dir.) | OK 69 %, SEM LINHA 31 % / OK 69 %, SEM LINHA 27 %, PERTO 3 % |
 | Colisão | LIVRE 47 %, PERIGO 30 %, AVISO 23 % |
 
+A GUI offline permite consultar as deteções, as frequências e os alertas por trecho e câmara, acompanhar o percurso no mapa com referências a cada 5 s de cada trecho e consultar as indicações de tráfego.
+
+**Avaliação local das deteções e dos avisos vs referência**
+
+O conjunto `demo_27nov` usa **40 imagens** do intervalo **900–940 s**, com **20 por câmara**. A referência foi anotada por inspeção visual, com apoio de deteções dos modelos. Inclui objetos, linhas, área circulável, os três avisos e o tipo de linha. Para avaliar os avisos, a execução original usou as imagens disponíveis nos 2 s anteriores a cada instante, em média **5,7 imagens das duas câmaras**. [Metodologia da avaliação](#411-métricas-de-desempenho-com-uma-referência-marcada-à-mão)
+
+| Métrica | **Demonstração (40 imagens)** |
+|---|---|
+| Objetos (YOLOv8n), precisão / recall | **82,0 / 97,2 %** (classe certa nas 137 caixas emparelhadas) |
+| Linhas (CLRNet), precisão / recall | **88,9 / 18,2 %** |
+| Área circulável (YOLOP), IoU (precisão / recall) | **54,1 %** (79,2 / 63,0 %) |
+| Mudança de faixa, acerto e precisão / recall de `OCUPADA` | **84,6 %** de acerto; **77,8 / 100 %** para `OCUPADA` |
+| Tipo de linha, «pode mudar» em linha contínua | **0 em 17** contínuas; **6 em 22** tracejadas reconhecidas |
+| Saída de faixa, acerto (alarmes falsos) | **45,0 %** (0 alarmes falsos) |
+| Colisão, acerto e precisão / recall do alerta | **85,0 %** de acerto; **62,5 / 62,5 %** para `AVISO` ou `PERIGO` |
+
+### Comparação de modelos de linhas
+
+O ramo `Extra-Line-Comparison` contém a comparação entre **CLRNet** e **UFLDv2** nas mesmas 200 imagens, com o mesmo critério de avaliação. O **CLRNet** foi o modelo selecionado.
+
+| Modelo (ResNet34, CULane) | Precisão | Recall | F1 | Tempo por imagem (GPU) |
+|---|---|---|---|---|
+| **CLRNet** | **70,4 %** | **17,0 %** | **27,3 %** | **24 ms** |
+| UFLDv2 | 1,2 % | 0,4 % | 0,7 % | 46 ms |
+
+O UFLDv2 procura linhas em posições fixas, adequadas à vista frontal. Nas câmaras laterais, gerou linhas em ziguezague e acertou **1 em 80** das suas deteções.
+
+![Comparação de CLRNet e UFLDv2](docs/img/linhas_clrnet_ufldv2.jpg)
+
+*Original, CLRNet, UFLDv2 e referência. A verde estão as linhas certas e a vermelho as erradas.*
+
 ### Limitações
 
-Chão plano, modelos treinados com câmaras viradas para a frente, posições aproximadas (a câmara não mede distâncias nem velocidades), tempo até contacto lento em CPU e o planeador A\* sem informação à frente do carro (5.4.3, 5.4.9). Como cada aviso fica melhor com os outros sensores do carro: 5.4.10.
+A projeção no chão assume uma superfície plana e dá posições aproximadas. Os modelos foram treinados com câmaras viradas para a frente. O tempo até contacto depende da cadência de deteção e é mais difícil de estimar em CPU. As câmaras do G5 deixam a zona frontal por observar, o que limita o planeamento nessa direção. [Limitações da decisão local](#549-limitações)
 
 ## Índice
 
@@ -168,7 +252,7 @@ Chão plano, modelos treinados com câmaras viradas para a frente, posições ap
 | [2](#2-preparação-calibração-das-câmaras) | Calibração das câmaras | Windows ou Linux, com Python |
 | [3](#3-modo-online-aquisição-e-processamento-no-veículo-docker) | **Modo online**: câmaras → processamento ao vivo → gravação dos trechos → resumo; reprodução de um bag; hora certa (NTP) | Linux com Docker (CPU ou GPU NVIDIA) |
 | [4](#4-modo-offline-processar-os-bags-gravados-em-qualquer-sistema) | **Modo offline**: processar → registar → reproduzir → janela de resultados; métricas contra uma referência marcada à mão | Windows, Linux ou macOS, com `venv` |
-| [5](#5-modelos-de-deteção-comuns-aos-dois-modos) | Modelos (CLRNet, YOLO, YOLOP) e decisão local: montagem das câmaras, grelha, avisos, planeador, outros sensores | dentro do processamento |
+| [5](#5-modelos-de-deteção-comuns-aos-dois-modos) | Modelos (CLRNet, YOLO, YOLOP) e decisão local: montagem das câmaras, grelha, avisos e planeador | dentro do processamento |
 | [6](#6-referência-rápida-comandos-opções-teclas-e-pastas) | Referência rápida: comandos, opções, teclas e pastas | — |
 
 ---
@@ -210,30 +294,30 @@ flowchart LR
     BAG -.->|"reprodução sem câmaras<br/>(scripts/online.sh --bag, 3.11)"| DRV
 ```
 
-A **aquisição** faz-se uma vez, no online: nos **trechos** (tecla **R**) grava-se num `.mcap` o vídeo original em JPEG, as deteções, a grelha, os avisos, o planeador e o TF (3.9), com os instantes do relógio do PC (3.12). O mesmo bag serve depois o **offline** (todas as imagens, os mesmos trechos, 4.6) e a **reprodução no online** (3.11), onde o nó de perceção corre sem alterações com os dados do bag real, como pede o enunciado.
+A **aquisição** faz-se uma vez, no online: nos **trechos** (tecla **R**) grava-se num `.mcap` o vídeo original em JPEG, as deteções, a grelha, os avisos, o planeador e o TF (3.9), com os instantes do relógio do PC (3.12). O mesmo bag serve depois o **offline** (todas as imagens, os mesmos trechos, 4.6) e a **reprodução no online** (3.11), onde o nó de perceção corre sem alterações com os dados do bag real.
 
 | | Offline (secção 4) | Online (secção 3) |
 |---|---|---|
 | **Entrada** | um bag gravado | as câmaras ou um bag (reprodução) |
 | **Imagens processadas** | **todas**, ao ritmo do PC | as que houver tempo de processar, como num sistema real (3.7) |
-| **O que grava** | o registo das deteções nos trechos (`data/offline/`) | o vídeo em JPEG e as deteções, **só nos trechos** (`data/`) |
+| **Dados gravados** | o registo das deteções nos trechos (`data/offline/`) | o vídeo em JPEG e as deteções, **só nos trechos** (`data/`) |
 | **Interação** | pausa, ligar/desligar modelos e correção; limiares, classes e trechos por opção | **R** trecho, **D** câmara da direita, **Espaço** pausa (reprodução), **Q** termina |
 | **Resultados** | vídeos `.mp4`, janela com Resumo e **Percurso no mapa** | tópicos ROS e um resumo no fim, por trecho |
-| **Onde corre** | Windows, Linux ou macOS (`venv`) | Linux com Docker (CPU ou GPU NVIDIA) |
+| **Sistema operativo compatível** | Windows, Linux ou macOS (`venv`) | Linux com Docker (CPU ou GPU NVIDIA) |
 
 **Igual nos dois modos:** a correção da distorção (secção 2), os três modelos com as mesmas classes e limiares (secção 5), a grelha e os avisos (5.4), o JSON das deteções (3.9, 4.7), o desenho do ecrã (`painel.py`, `visual.py`) e o resumo (`registo.py`, `gui_comum.py`).
 
-### 1.2 Quando usar cada modo
-* **No veículo corre sempre o online:** ao vivo (`bash scripts/online.sh 5 8`), gravando os trechos (**R**) ou tudo (`--registar-tudo`); num PC fraco, só gravação (`--sem-processamento`); em reprodução (`--bag`) para rever uma viagem, testar alterações com dados reais ou deixar outros grupos correr o nó sem câmaras.
-* **O offline serve para:** processar **todas** as imagens; afinar a deteção (4.4) e a montagem das câmaras (5.4.8); analisar, reproduzir e exportar trechos (4.6 a 4.9); ver o percurso no mapa (4.10.2); medir o desempenho (4.11).
+### 1.2 Momento de utilização por modo
 
-### 1.3 Relevância do online para a parte 2
-O online é o que os outros grupos vão usar:
-* **segue a arquitetura pedida:** tudo no Docker (ROS 2 Jazzy), com a estrutura do modelo dos docentes (workspace `src/` com `colcon`, `compose.yaml` com perfis, `.env`, CI), tipos standard (`sensor_msgs/Image` e `CompressedImage`, `nav_msgs/OccupancyGrid`, `tf2_msgs/TFMessage`) e gravação em MCAP;
-* **separa processamento e visualização:** a perceção só processa e publica; o visualizador e o RViz só mostram (3.2);
-* **corre com ou sem câmaras** sem mudar o nó (3.11): os bags reais agora, o simulador mais tarde;
-* **mostra os limites do tempo real** (deteções por segundo, peso de cada modelo, CPU vs GPU);
-* **grava tudo no mesmo bag e com o mesmo relógio**, só nos trechos; outros sensores (por exemplo, o GPS) entram como mais um tópico.
+**No veículo corre-se o modo online**
+
+Em tempo real (`bash scripts/online.sh 5 8`), pode gravar os trechos (**R**) ou toda a sessão (`--registar-tudo`). Num PC com recursos limitados, use o modo de só gravação (`--sem-processamento`). A reprodução (`--bag`) permite rever uma viagem ou testar alterações sobre o vídeo gravado.
+
+**O offline serve, essencialmente, para:** processar **todas** as imagens; afinar a deteção (4.4) e a montagem das câmaras (5.4.8); analisar, reproduzir e exportar trechos (4.6 a 4.9); ver o percurso no mapa (4.10.2); medir o desempenho (4.11).
+
+### 1.3 Caminhos dentro e fora do Docker
+
+Os scripts usam `caminhos.py` para encontrar a configuração e os modelos a partir da sua localização. No Docker, o código-fonte copiado para a imagem fica em `/ws/src/va_g05` e os dados em `/data`. Fora do Docker, ficam em `src/va_g05/` e `data/`.
 
 ### 1.4 Ficheiros do repositório
 
@@ -249,8 +333,6 @@ O workspace segue o modelo `va-projeto-g00` e é construído com `colcon`. O off
 | `tools/` | Calibração, geração de figuras e vídeos, comparação de modos e exportação do CLRNet |
 | `docs/` e `data/` | Figuras e layout partilhados em `docs/`. Os bags, ensaios e anotações ficam locais (6.3) |
 | `.github/workflows/ci.yml` | Construção e testes no GitHub Actions (1.7) |
-
-**Caminhos** (`caminhos.py`). Os scripts encontram a configuração e os modelos a partir da sua localização. No Docker, o código fica em `/ws/src/va_g05` e os dados em `/data`. Fora do Docker, ficam em `src/va_g05/` e `data/`.
 
 ### 1.5 Pré-requisitos
 * **Online:** Linux (Ubuntu 24.04) com Docker e Docker Compose (1.6); GPU opcional: placa NVIDIA e NVIDIA Container Toolkit (3.3).
@@ -270,7 +352,7 @@ O workspace segue o modelo `va-projeto-g00` e é construído com `colcon`. O off
    Para atualizar: `git pull` e `docker compose build`. Os modelos vêm com o repositório.
 5. **Imagem:** `docker compose build` (3.6). Para CUDA, consulte 3.3. Verifique o desvio NTP com `python3 src/va_g05/va_g05/relogio.py` (3.12).
 
-**Disco externo:** conte com **0,3 a 0,6 GB por minuto de trecho**. Indique a pasta no `.env` (`DADOS=/media/<utilizador>/<disco>/g05`, montada em `/data`), não um *symlink* em `data/`. Use um disco USB 3 (ext4, ou exFAT se também for lido no Windows), numa porta do lado oposto às câmaras.
+**Disco externo:** Espaço ocupado previsto de **0,3 a 0,6 GB por minuto de trecho**. Indique a pasta no `.env` (`DADOS=/media/<utilizador>/<disco>/g05`, montada em `/data`), não um *symlink* em `data/`. Use um disco USB 3 (ext4, ou exFAT se também for lido no Windows), numa porta do lado oposto às câmaras.
 
 ### 1.7 Testes automáticos (CI)
 A cada `git push`, o GitHub Actions (`.github/workflows/ci.yml`) constrói a imagem e corre os testes dentro dela; no PC, depois do `docker compose build`:
@@ -290,8 +372,7 @@ No `venv`: `pip install pytest` e `python -m pytest -q src/va_g05/test`. Os test
 | Ramo | Utilização |
 |---|---|
 | `main` | Versão de referência da parte 1 |
-| ramo de tarefa (ex.: `resultados`) | Validação local e CI antes de integrar |
-| `Main-2` | Integração da parte 2 e atualizações comuns |
+| ramo de tarefa (ex.: `revisao`) | Validação local e CI antes de integrar |
 | `Extra-Line-Comparison` | Comparação CLRNet vs UFLDv2 a partir da `main` |
 
 Trabalhe num ramo a partir da `main` e teste localmente. Para receber alterações em bundle, verifique-o com `git bundle verify <ficheiro>` e importe os ramos com `git fetch <ficheiro> <ramo>:<ramo>` antes de os testar. Publique o ramo da tarefa e confirme o CI em **Actions**. Integre então na `main` com `git merge --ff-only <ramo>`. Se o bundle já incluir as atualizações dos ramos derivados, publique-os juntamente com a `main`.
@@ -330,7 +411,7 @@ src/va_g05/config/camera_astra_5.yaml
 src/va_g05/config/camera_astra_8.yaml
 ```
 
-### 2.3 Como a calibração é usada
+### 2.3 Implementação da calibração
 * **Offline:** o `camera_astra_<N>.yaml`; sem ele, o `/camera_info` do bag; sem nenhum, não corrige e avisa. `--calib`, `--sem-correcao` e a tecla **C** (4.4).
 * **Online:** o mesmo ficheiro; sem ele, avisa e não corrige essa câmara; `--sem-correcao`.
 * As deteções são feitas na imagem **corrigida** (campo `corrigida` no JSON); o vídeo gravado é sempre o **original**. Os mapas calculam-se uma vez (`initUndistortRectifyMap`) e aplicam-se a cada imagem (`remap`).
@@ -341,27 +422,38 @@ src/va_g05/config/camera_astra_8.yaml
 
 ## 3. Modo online: aquisição e processamento no veículo (Docker)
 
-A **aquisição** (câmaras e gravação) e o **processamento ao vivo**, tudo no Docker, sem nada instalado no PC além dele. O mesmo Docker **reproduz um bag sem câmaras** (3.11).
+A **aquisição** (câmaras e gravação) e o **processamento ao vivo**, em ambiente Docker. O mesmo Docker **reproduz um bag sem câmaras** (3.11).
 
-```
- no veículo (Linux + Docker), durante a viagem
- ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- 3.6 scripts/online.sh 5 8  ─▶ drivers das câmaras ─▶ /camara<N>/image_raw  +  /camara<N>/image_raw/compressed (JPEG)
-     (ou --bag <bag.mcap>: o reprodutor publica as imagens do bag, 3.11)  │                           │
-                                                                          ▼                           │
-                          percecao (processar_tempo_real.py): SÓ PROCESSA E PUBLICA                    │
-                            ├─ deteção SEMPRE: correção → 3 modelos → /camara<N>/processamento/dados_deteccoes
-                            ├─ grelha local → /g05/grelha_local ─▶ planeador A* → /g05/estado, caminho_local
-                            ├─ 3 avisos → /g05/aviso_faixa, aviso_saida_faixa, aviso_colisao;  /tf_static
-                            └─ gravação SÓ NOS TRECHOS (R / scripts/trecho.sh / --registar-tudo) ◀────────┘
-                               vídeo em JPEG + deteções + grelha + avisos + planeador ────────────────────────┐
-                                                                                                              ▼
- 3.7 visualizador (visualizador.py): a janela, a partir dos tópicos   3.9 data/g05_camaras_<data_hora>/
-     (teclas R, D, Espaço, Q) ;  3.13 RViz (--rviz)                        .mcap (só os trechos) + resumo_online.json
- 3.8 fim (Q / Ctrl+C / fim do bag) ─▶ resumo_online.py               3.10 ──▶ o bag vai para o offline (4.4)
+```mermaid
+flowchart TD
+    LIVE["3.6 · Ao vivo<br/>Câmaras 5 e 8 → drivers"]
+    REPLAY["3.11 · Em reprodução<br/>Bag MCAP → reprodutor"]
+    IMG["Imagens originais nos tópicos ROS 2"]
+    P["Perceção<br/>Correção, deteções, grelha e avisos"]
+    A["Planeador A*<br/>Caminho local e estado"]
+    VIS["3.7 e 3.13 · Visualização<br/>Janela online ou RViz"]
+    REC["3.9 · Gravação por trechos"]
+    BAG["Bag MCAP da sessão"]
+    OFF["3.10 · Cópia para o offline"]
+
+    LIVE --> IMG
+    REPLAY --> IMG
+    IMG --> P
+    IMG -->|Vídeo original em JPEG| REC
+    P -->|Grelha local| A
+    P --> VIS
+    A --> VIS
+    P -->|Deteções, grelha e avisos| REC
+    A -->|Caminho e estado| REC
+    REC --> BAG
+    BAG --> OFF
 ```
 
-### 3.1 O que muda em relação ao offline
+- **Gravar.** `R` ou `scripts/trecho.sh` inicia e termina um trecho. `--registar-tudo` grava desde o início.
+- **Visualizar.** `D` alterna a câmara 8, `Espaço` pausa a reprodução e `Q` termina. O tópico `/tf_static` indica a posição das câmaras em relação ao carro.
+- **Consultar o resumo.** No fim da sessão, `resumo_online.py` apresenta o resumo guardado em `resumo_online.json` (3.8).
+
+### 3.1 Discrepâncias vs offline
 * **A deteção corre sempre; a gravação só nos trechos** (tecla **R**, `scripts/trecho.sh` ou `--registar-tudo`). Fora deles nada é gravado, mas o resumo final conta tudo.
 * **Processamento e visualização são nós diferentes:** a perceção só processa e publica; o visualizador e o RViz só mostram.
 * **Não se processam todas as imagens:** os modelos processam a imagem **mais recente** de cada câmara, à vez; as outras ficam só gravadas.
@@ -530,7 +622,7 @@ O bag só existe se houver um trecho com imagens e começa no arranque: os tempo
 ### 3.11 Reproduzir um bag no Docker, sem câmaras
 > **Antes:** a imagem construída (3.6), o `xhost` (3.5; não com `-i`) e um bag do online (3.9).
 
-O `reprodutor` publica as imagens do bag **nos tópicos dos drivers**; a perceção, o planeador, o visualizador e o RViz correm **sem alterações** (é o que o enunciado pede para a parte 2, e o que permite a outros grupos correr o nó sem câmaras).
+O `reprodutor` publica as imagens do bag **nos tópicos dos drivers**. A perceção, o planeador, o visualizador e o RViz correm com a mesma configuração da aquisição ao vivo.
 ```bash
 bash scripts/online.sh --bag data/g05_camaras_<data_hora>/g05_camaras_<data_hora>_0.mcap
 bash scripts/online.sh --bag /media/<disco>/g05_camaras_<data_hora>_0.mcap --rviz   # bag noutro sítio, com o RViz
@@ -568,7 +660,7 @@ docker compose -f compose.yaml -f compose.gpu.yaml run --rm --no-deps percecao p
 ```
 
 ### 3.12 Hora certa do PC (NTP)
-O `header.stamp` de cada imagem vem do relógio do PC: um relógio errado desalinha os bags dos de outros grupos (parte 2: fusão de sensores).
+O `header.stamp` de cada imagem vem do relógio do PC. A verificação NTP mede o desvio desse relógio antes da aquisição.
 * **Uma vez:** `sudo timedatectl set-ntp true`. Mas `System clock synchronized: yes` não garante a hora certa (só diz que sincronizou alguma vez).
 * **Medição (`relogio.py`):** pergunta a hora a vários servidores NTP (`pt.pool.ntp.org`, `pool.ntp.org`, ou `SERVIDOR_NTP`), 4 vezes a cada um; cada resposta dá o **desvio** e a **incerteza**, e os servidores juntam-se pelo algoritmo de Marzullo (um servidor errado fica de fora).
 
@@ -585,7 +677,7 @@ O `header.stamp` de cada imagem vem do relógio do PC: um relógio errado desali
   ```
 * **Fica guardado** no bag (`/processamento/trechos`), no `resumo_online.json` e no `ensaio.json` do offline: sabe-se sempre se os instantes de um bag são de confiança.
 
-### 3.13 RViz, Foxglove e figuras para o relatório
+### 3.13 RViz, Foxglove e figuras para demonstração
 * **RViz** (`--rviz`, ao vivo ou com `--bag`): as imagens, o **TF**, a **grelha local** e o **caminho do A\***, no `base_link`. Para os desenhos, use `/camara<N>/processamento/imagem_anotada`. **Câmaras trocadas?** Tape a 5: deve escurecer `/camara5/image_raw`; senão, `bash scripts/online.sh 8 5`.
 * **Lichtblick ou Foxglove Studio** (sem ROS): abra o `.mcap` diretamente, ou ao vivo com `--foxglove` (`ws://localhost:8765`); layout `docs/layout.json` (câmaras, vista de cima, avisos).
 * **Noutro PC da mesma rede**, com o mesmo `ROS_DOMAIN_ID` (42), os tópicos aparecem sozinhos (`ros2 topic list`).
@@ -595,7 +687,7 @@ O `header.stamp` de cada imagem vem do relógio do PC: um relógio errado desali
   python tools/figura_bag.py data/g05_camaras_<data_hora> --gif docs/img/demo.gif         # e um GIF
   python tools/figura_bag.py data/g05_camaras_<data_hora> --mp4 docs/img/demo.mp4         # e um vídeo MP4 (apresentação)
   ```
-  Gera `<bag>_avisos.png` (o estado de cada aviso ao longo do tempo), `<bag>_frequencia.png` (imagens por segundo, tempo e latência de cada imagem), `<bag>_instantes.png` (o ecrã nos instantes mais graves) e o ecrã animado: com `--gif`, um GIF leve (4 imagens/s, 960 px); com `--mp4`, um vídeo H.264 fluido (30 imagens/s), ao ritmo real e em tamanho real, que abre no PowerPoint (os intervalos entre trechos são saltados); no terminal, tabelas Markdown (mensagens por segundo, tempos, % em cada estado). Lê também uma **reprodução gravada** (3.11) ou um **ensaio do offline** (4.7, com as imagens do bag original; `--video <bag>` para o indicar):
+  Gera `<bag>_avisos.png` (o estado de cada aviso ao longo do tempo), `<bag>_frequencia.png` (imagens por segundo, tempo e latência de cada imagem), `<bag>_instantes.png` (o ecrã nos instantes mais graves) e o ecrã animado: com `--gif`, um GIF leve (4 imagens/s, 960 px); com `--mp4`, um vídeo H.264 fluido (30 imagens/s), ao ritmo real e em tamanho real; no terminal, tabelas Markdown (mensagens por segundo, tempos, % em cada estado). Lê também uma **reprodução gravada** (3.11) ou um **ensaio do offline** (4.7, com as imagens do bag original; `--video <bag>` para o indicar):
   ```bash
   python tools/figura_bag.py data/g05_reproducao_<bag>_<data_hora>
   python tools/figura_bag.py data/offline/<bag>/<ensaio>
@@ -637,7 +729,7 @@ Na grelha do Lichtblick, branco indica células livres, preto indica células oc
 | Colisão tarde ou nunca | poucas imagens por câmara em CPU (5.4.5): GPU ou offline |
 | Saída de faixa sempre `SEM LINHA` | o CLRNet não vê as linhas laterais, ou a montagem está errada (5.4.8) |
 | `No space left on device` numa câmara | largura de banda USB (3.4) |
-| Poucas deteções por segundo | GPU (3.3), **D**, `-i`; num PC fraco, `--sem-processamento` e o offline |
+| Poucas deteções por segundo | GPU (3.3), **D**, `-i`; num PC limitado, `--sem-processamento` e o offline |
 
 #### Ecrã preto ou PC bloqueado quando começa a deteção
 Os três modelos partilham a VRAM e correm em sequência em cada imagem. Para isolar a causa, compare o mesmo trecho em CPU e em GPU com memória reduzida, com uma câmara, a meia velocidade e sem janela (reconstrua antes a imagem):
@@ -670,17 +762,27 @@ docker compose -f compose.windows.yaml -f compose.gpu.yaml --profile reproduzir 
 
 O offline começa nos **dados já gravados** pelo online: sem câmaras nem Docker, num `venv` em Windows, Linux ou macOS.
 
+```mermaid
+flowchart TD
+    BAG["Bag MCAP gravado no online"]
+    COPY["4.2 · Copiar e verificar o bag"]
+    PROC["4.4 · Processar as imagens<br/>processar_bag.py"]
+    VIS["Janela com as deteções<br/>durante o processamento"]
+    REG["4.6 · Registo dos trechos<br/>data/offline/…"]
+    REV["4.8 · Rever ou exportar MP4<br/>reproduzir_registo.py"]
+    JOIN["4.9 · Juntar dois registos<br/>juntar_registos.py"]
+    GUI["4.10 · Consultar Resumo e Percurso<br/>gui_resultados.py"]
+
+    BAG --> COPY
+    COPY --> PROC
+    PROC -->|Com janela| VIS
+    PROC --> REG
+    REG --> REV
+    REG --> JOIN
+    REG --> GUI
 ```
- no veículo (Linux + Docker, secção 3)                    em qualquer PC (venv)
- ─────────────────────────────────────                    ─────────────────────────────────────────────────────────────
- scripts/online.sh ──▶ data/g05_camaras_*/ ──── 4.2 ────▶ 4.4 offline/processar_bag.py ──▶ vídeo com as deteções (janela)
- (câmaras 5 e 8: vídeo em JPEG e   .mcap       cópia          │
-  deteções, só nos trechos)                    verificada     └── 4.6 registo ──▶ data/offline/<sessão>/<ensaio>/
-                                                                                           │
-                                                      4.8 offline/reproduzir_registo.py ◀──┤  (rever / exportar .mp4)
-                                                      4.9 offline/juntar_registos.py    ◀──┤  (sessões de cada câmara)
-                                                      4.10 offline/gui_resultados.py    ◀──┘  (Resumo + Percurso no mapa)
-```
+
+A reprodução usa **o vídeo do bag original e as deteções já guardadas**. A junção aplica-se quando as câmaras 5 e 8 foram processadas em dois ensaios separados do mesmo bag. O registo conjunto também pode ser aberto na GUI ou usado para exportar vídeo.
 
 ### 4.1 Os bags de entrada
 * **Nome:** `data/g05_camaras_<data_hora>[_<percurso>]/g05_camaras_<data_hora>[_<percurso>]_0.mcap`; o registo fica em `data/offline/<sessão>/...`.
@@ -835,7 +937,7 @@ python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --camara 8  
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --bag <caminho do .mcap>     # bag mudado de sítio
 python offline/reproduzir_registo.py data/offline/<viagem>/<ensaio> --ritmo processamento --exportar   # ao ritmo da análise
 ```
-**Teclas:** **Espaço** pausa, **N** trecho seguinte, **1**/**2**/**3** velocidade (tempo real, 2x e 3x mais lento), **-**/**+** passos de 0.5x, **Q**/**Esc** sai. **Ritmo** (`--ritmo`, na janela e no `.mp4`): `gravacao` (omissão, tempo real); `processamento`, em que cada imagem dura o tempo que levou a processar (`tempos_ms` do registo: a frequência de análise, ~9 imagens/s com GPU e ~2 em CPU); `janela`, o mesmo mais o desenho da janela (como se viu no `processar_bag.py`). O `.mp4` é o mesmo ecrã, em H.264 (abre no PowerPoint; precisa do `imageio-ffmpeg`). Para um só vídeo de vários trechos, com as figuras do relatório: `tools/figura_bag.py --mp4` (3.13).
+**Teclas:** **Espaço** pausa, **N** trecho seguinte, **1**/**2**/**3** velocidade (tempo real, 2x e 3x mais lento), **-**/**+** passos de 0.5x, **Q**/**Esc** sai. **Ritmo** (`--ritmo`, na janela e no `.mp4`): `gravacao` (omissão, tempo real); `processamento`, em que cada imagem dura o tempo que levou a processar (`tempos_ms` do registo: a frequência de análise, ~9 imagens/s com GPU e ~2 em CPU); `janela`, o mesmo mais o desenho da janela (como se viu no `processar_bag.py`). O `.mp4` é o mesmo ecrã, em H.264 (necessita de `imageio-ffmpeg` para efeitos de compatibilidade de apresentação). Para um só vídeo de vários trechos, com as figuras do relatório: `tools/figura_bag.py --mp4` (3.13).
 
 ### 4.9 Juntar dois registos de uma câmara (`juntar_registos.py`)
 Junta registos feitos com `--camara 5` e `--camara 8` do mesmo bag num registo de duas câmaras:
@@ -864,7 +966,7 @@ O mesmo resumo do fim do online (3.8), com filtro por trecho e câmara:
 * **Avisos:** a % das imagens em cada estado de cada aviso e os alertas por nível; por baixo, os **alertas mais graves** (nível 2 ou 3, no máximo 8) com o instante (mm:ss), o aviso, o lado, a duração e o estado mais grave. Um alerta junta as imagens seguidas do mesmo aviso e lado (a menos de 1 s). Níveis: mudança de faixa 1 ocupada, 2 no ângulo morto ou a aproximar-se; saída de faixa 1 a aproximar, 2 perto, 3 a pisar (+1 com a faixa desse lado ocupada); colisão 1 atenção, 2 aviso, 3 perigo.
 
 #### 4.10.2 Tab Percurso
-Sem GPS, o vídeo liga-se ao mapa à mão, por trecho:
+O vídeo liga-se ao mapa à mão, por trecho:
 
 0. **Escolha:** o registo, o trecho (ou «Todos os trechos»), o intervalo entre referências (5 s) e as câmaras.
 1. **Trajeto:** as coordenadas de início (`latitude, longitude`, ex. `40.6405, -8.6538`, como no Google Maps) e **Ir**; depois, clique no mapa ponto a ponto, pela ordem do percurso, com pontos suficientes nas curvas («Desfazer ponto», «Limpar»).
@@ -879,17 +981,25 @@ Cada intervalo tem a cor da **média de veículos por imagem** (`car`, `motorcyc
 
 * **Posição e drift:** em cada intervalo, a posição parte da referência e avança à velocidade média do trecho; o **drift** é a diferença entre onde a estimativa chegou e a referência seguinte (negativo: o troço em falta fica cinzento).
 * **Guardar e carregar:** `trajeto_trecho<N>.json` e `referencias_trecho<N>.json`, na pasta do ensaio.
-* Gamas: `GAMAS_VEICULOS` (`registo.py`); cores: `CORES_GAMAS` (`gui_comum.py`); intervalo: `INTERVALO_REFERENCIAS_S` (`gui_resultados.py`). O mapa (OpenStreetMap) precisa de internet. Com GPS no bag, os passos 1 e 2 deixam de ser precisos.
+* Gamas: `GAMAS_VEICULOS` (`registo.py`); cores: `CORES_GAMAS` (`gui_comum.py`); intervalo: `INTERVALO_REFERENCIAS_S` (`gui_resultados.py`). O mapa (OpenStreetMap) precisa de internet.
 
 ### 4.11 Métricas de desempenho com uma referência marcada à mão
 As métricas (precisão, recall, F1, IoU) comparam o processamento com uma **referência**: o que de facto está em cada imagem, marcado à mão.
 
-```
- bag(s) ──▶ anotar_referencia.py: escolhe N imagens ao acaso ──▶ marcação à mão ──▶ docs/referencia/<nome>/anotacoes/*.json
-                                   (metade de cada câmara)       (objetos, linhas, estrada
-                                                                  e o estado dos 4 avisos)
- metricas_referencia.py: corre o processamento nessas imagens e compara ──▶ docs/referencia/<nome>/metricas.md (tabelas)
-                                                                       ──▶ data/referencia/<nome>/*_comparacao.png
+```mermaid
+flowchart TD
+    BAG["Bags de origem"]
+    SEL["Selecionar uma amostra de imagens<br/>anotar_referencia.py"]
+    REF["Anotar objetos, linhas, área circulável,<br/>tipo de linha e estados dos avisos"]
+    JSON["Anotações JSON<br/>docs/referencia/…/anotacoes/"]
+    MET["Processar as mesmas imagens e comparar<br/>metricas_referencia.py"]
+    TAB["Tabelas e métricas<br/>metricas.md · metricas.json"]
+    FIG["Imagens de comparação<br/>data/referencia/…/"]
+
+    BAG --> SEL --> REF --> JSON --> MET
+    BAG -->|Imagens da amostra| MET
+    MET --> TAB
+    MET --> FIG
 ```
 
 **1. Escolher e marcar as imagens:**
@@ -936,10 +1046,19 @@ Corre o processamento do `processar_bag.py` (opções por omissão) em cada imag
 
 Os três modelos (`src/va_g05/modelos/`; `objetos.py`, `linhas.py`, `estrada.py`) correm em ONNX, com o `onnxruntime` (CPU) ou o `onnxruntime-gpu`, sobre a imagem corrigida e **antes** de qualquer desenho:
 
-```
-imagem da câmara ──▶ correção da distorção (secção 2) ──┬──▶ linhas (CLRNet, 5.1)  ──┐
-                                                        ├──▶ estrada (YOLOP, 5.3) ──┼──▶ desenho (visual.py) e JSON das deteções
-                                                        └──▶ objetos (YOLO, 5.2)  ──┘
+```mermaid
+flowchart TD
+    IMG["Imagem da câmara"]
+    COR["2 · Correção da distorção"]
+    LIN["5.1 · Linhas<br/>CLRNet"]
+    OBJ["5.2 · Objetos<br/>YOLOv8n"]
+    ROAD["5.3 · Área circulável<br/>YOLOP"]
+    OUT["Deteções<br/>Desenho em visual.py e registo em JSON"]
+
+    IMG --> COR
+    COR --> LIN --> OUT
+    COR --> OBJ --> OUT
+    COR --> ROAD --> OUT
 ```
 
 | | Offline (`processar_bag.py`) | Online (`processar_tempo_real.py`) |
@@ -969,11 +1088,24 @@ python offline/processar_bag.py <bag>.mcap --camara 5 --sem-linhas          # se
 * Sem o `linhas.onnx` ou o `onnxruntime`, o script avisa e continua sem linhas.
 
 #### 5.1.2 Como funciona
+
+```mermaid
+flowchart TD
+    IMG["Imagem corrigida<br/>Online ou offline"]
+    CLR["Detetor CLRNet<br/>linhas.py"]
+    ONNX["Modelo linhas.onnx<br/>ONNX Runtime"]
+    CFG["Parâmetros<br/>linhas.json"]
+    LIN["Linhas detetadas"]
+    DRAW["Linhas desenhadas sobre a imagem"]
+
+    IMG --> CLR
+    ONNX --> CLR
+    CFG --> CLR
+    CLR --> LIN --> DRAW
 ```
-processar_bag.py  ──(cada imagem, já sem distorção)──▶  linhas.py  ──▶  src/va_g05/modelos/linhas.onnx (onnxruntime)
-                                                          │               + src/va_g05/modelos/linhas.json (parâmetros)
-                                                          └──▶  linhas desenhadas na imagem
-```
+
+O modelo e o ficheiro de parâmetros estão em `src/va_g05/modelos/`.
+
 1. **Pré-processamento:** corta o topo (`corte_topo`), redimensiona para 800×320 e divide por 255.
 2. **Rede:** 192 propostas de linha, cada uma com 78 valores (confiança, início, ângulo, comprimento e 72 posições x).
 3. **Pós-processamento:** confiança ≥ 0.4, NMS (linhas a menos de 50 px de distância média são a mesma) e no máximo 4 linhas. O NMS do UnLanedet (CUDA) foi reescrito em numpy com o mesmo algoritmo e dá o mesmo resultado.
@@ -1095,15 +1227,29 @@ Para o carro decidir é preciso saber **onde** está cada coisa à volta dele e 
 | **Saída de faixa** | o carro está a sair da sua faixa? | as linhas da própria faixa, projetadas no chão | `aviso_saida_faixa.py` (5.4.4) |
 | **Colisão** | algum veículo ou peão vai embater no carro? | o tempo até contacto de cada objeto e a faixa onde está | `aviso_colisao.py` (5.4.5) |
 
+```mermaid
+flowchart TD
+    DET["Deteções das câmaras 5 e 8<br/>YOLOv8n, CLRNet e YOLOP"]
+    GEO["Projeção no chão<br/>Calibração e montagem · geometria.py"]
+    GRID["Grelha local<br/>grelha_local.py"]
+    LANES["Estimativa das faixas<br/>Pelas linhas ou pelo centro do carro"]
+    TRACK["Seguimento dos objetos e TTC<br/>seguimento.py"]
+    DEC["Cálculo dos avisos<br/>decisao.py"]
+    PLAN["Planeador A* · online<br/>src/va_planeamento"]
+    WARN["Três avisos<br/>/g05/aviso_faixa<br/>/g05/aviso_saida_faixa<br/>/g05/aviso_colisao"]
+
+    DET --> GEO
+    DET -->|Caixas do YOLO| TRACK
+    GEO -->|Área circulável e objetos| GRID
+    GEO -->|Linhas projetadas| LANES
+    GRID -->|/g05/grelha_local| PLAN
+    GRID --> DEC
+    LANES --> DEC
+    TRACK --> DEC
+    DEC --> WARN
 ```
- imagem (5 | 8) ──▶ YOLOP, YOLO, CLRNet ──▶ projeção no chão (geometria.py, chão plano) ──▶ grelha local (grelha_local.py)
-                     │                         ▲ posição da câmara no carro                 │ /g05/grelha_local ──▶ planeador A*
-                     │                         │ src/va_g05/config/montagem_camaras.yaml                │                       (src/va_planeamento)
-                     │                         └── /tf_static                                ▼
-                     │                     linhas da faixa ──▶ faixas (pelas linhas, ou pelo centro) ──┬─▶ mudança de faixa  /g05/aviso_faixa
-                     └── caixas do YOLO ──▶ seguimento entre imagens + tempo até contacto (seguimento.py) ├─▶ saída de faixa    /g05/aviso_saida_faixa
-                                                                                                      └─▶ colisão           /g05/aviso_colisao
-```
+
+A posição e a orientação das câmaras vêm de `src/va_g05/config/montagem_camaras.yaml`. No online, os referenciais são publicados em `/tf_static` (5.4.2).
 
 **Distâncias e velocidades:** a câmara não as mede. Os avisos usam **posições aproximadas no chão** (calibração + montagem + chão plano), só para saber **em que faixa** está cada coisa (por cada píxel de erro, ~0,1 m a 10 m e ~0,6 m a 25 m), e o **tempo até contacto** (TTC), pelo ritmo a que a caixa cresce na imagem (5.4.5).
 
@@ -1128,11 +1274,22 @@ A rotação e a inclinação foram **medidas no vídeo real** (5.4.8); a posiç�
 Outros campos: `frame_carro` (`base_link`), `carro` (frente 3,0 m, trás -0,6 m, largura 1,5 m) e `grelha` (0,2 m; x de -30 a 10 m, porque as câmaras olham para trás; y de -10 a 10 m; `distancia_maxima`, `distancia_minima`, `validade_s`).
 
 **Referenciais** (`/tf_static`, REP-103/105):
+
+```mermaid
+flowchart TD
+    BASE["base_link<br/>Referencial do carro"]
+    LINK5["camara5_link<br/>Montagem à esquerda"]
+    LINK8["camara8_link<br/>Montagem à direita"]
+    OPT5["camara5<br/>Referencial ótico"]
+    OPT8["camara8<br/>Referencial ótico"]
+
+    BASE --> LINK5 --> OPT5
+    BASE --> LINK8 --> OPT8
 ```
-base_link ──▶ camara5_link ──▶ camara5      (camara<N>_link: x ao longo do eixo ótico, y à esquerda, z para cima)
-          └─▶ camara8_link ──▶ camara8      (camara<N>: referencial ótico, o frame_id das imagens do usb_cam:
-                                             z ao longo do eixo ótico, x para a direita, y para baixo na imagem)
-```
+
+- **`camara<N>_link`.** O eixo `x` segue a direção ótica, `y` aponta para a esquerda e `z` para cima.
+- **`camara<N>`.** É o `frame_id` das imagens do `usb_cam`. O eixo `z` segue a direção ótica, `x` aponta para a direita e `y` para baixo na imagem.
+
 Confirma-se no Docker com `ros2 run tf2_ros tf2_echo base_link camara5`.
 
 #### 5.4.3 Faixas e aviso de mudança de faixa (`aviso_faixa.py`)
@@ -1202,7 +1359,7 @@ O risco vem do **tempo até contacto** (TTC) de cada objeto, sem medir distânci
 1. **Seguimento:** cada caixa do YOLO associa-se à da imagem anterior da mesma câmara que mais se lhe sobrepõe (IoU).
 2. **TTC:** um objeto que se aproxima fica maior; com s = altura da caixa, **TTC = s / (ds/dt) = 1 / (d ln s / dt)**, por mínimos quadrados de ln(s) no último 1,5 s. Usa-se a altura (de lado, a largura inclui o comprimento); caixas cortadas em cima ou em baixo não contam.
 3. **Zona:** **atrás** (a própria faixa), **esquerda** / **direita** (as faixas ao lado) ou **fora** (não dá aviso).
-4. **Quem vem atrás, na mesma faixa**, aparece cortado na borda da imagem do lado do carro: a distância sai da altura da caixa (carro 1,5 m, camião e autocarro 3 m). Mais perto, a barra do tejadilho tapa-o (é o papel do LiDAR traseiro, 5.4.10).
+4. **Quem vem atrás, na mesma faixa**, aparece cortado na borda da imagem do lado do carro: a distância sai da altura da caixa (carro 1,5 m, camião e autocarro 3 m). Mais perto, a barra do tejadilho tapa-o.
 5. **Quem já está ao lado** aparece cortado pela borda de fora: a base da caixa dá o lado do veículo virado para o carro, e o centro fica meia largura para lá.
 
 | Nível | Quando |
@@ -1228,6 +1385,19 @@ Um objeto que se afasta não tem TTC (com o carro a andar, os objetos parados n�
 * **Offline:** a mesma grelha e os mesmos avisos (sem o planeador); **G** mostra/esconde, `--sem-grelha` desliga; o resumo dos avisos vai para o `ensaio.json`.
 * **Vista de cima:** frente do carro para cima; cinzento = desconhecido, claro = livre, vermelho escuro = ocupado; o carro a verde, as câmaras a laranja, as linhas a amarelo, a faixa ao lado na cor do aviso (verde LIVRE, vermelho OCUPADA, laranja SEM FAIXA, cinzento SEM INFORMAÇÃO) e os objetos seguidos (com o TTC).
 
+**Figuras locais do relatório.** Em `relatorio/imagens/processamento/`, cada pasta contém um `ecra.png` com as duas câmaras, a vista de cima e os avisos. Os exemplos seguem a ordem dos LEIAME de cada ambiente.
+
+| Ordem | Autoestrada | Estrada |
+|---:|---|---|
+| 01 | `01_livre_pode_mudar` | `01_sem_linhas_so_estrada` |
+| 02 | `02_livre_tipo_desconhecido` | `02_peao_bicicleta_mota` |
+| 03 | `03_ocupada_angulo_morto` | `03_ocupada_mantida` |
+| 04 | `04_ocupada_mantida` | `04_saida_perto` |
+| 05 | `05_sem_faixa` | `05_colisao_aviso` |
+| 06 | `06_saida_pela_berma` | `06_colisao_perigo` |
+| 07 | — | `07_comb_livre_e_ocupada` |
+| 08 | — | `08_comb_sem_faixa_e_pode_mudar` |
+
 #### 5.4.8 Afinar a montagem
 **Como foi medida (vídeo de 27/11):**
 * **Rotação e inclinação:** o ponto de fuga das linhas retas da estrada é a direção do carro na imagem. A mediana em ~300 imagens por câmara deu 20,5° para fora e 16,25° para baixo (5), e 20,25° e 15,25° (8); com estes valores, as linhas projetadas saem paralelas ao carro.
@@ -1251,21 +1421,6 @@ Um objeto que se afasta não tem TTC (com o carro a andar, os objetos parados n�
 * **Modelos treinados com câmaras viradas para a frente:** o YOLOP e o CLRNet sofrem mais do que o YOLO; sem linhas laterais, a saída de faixa dá `SEM LINHA`.
 * As pegadas usam dimensões típicas e supõem o veículo alinhado com a estrada; a precisão piora com a distância (daí os 25 m) e depende da montagem.
 * **Mudança de faixa:** não vê a segunda faixa ao lado nem veículos muito rápidos a mais de 30 m. **Saída de faixa:** sem o pisca, não distingue uma mudança voluntária. **Colisão:** os limites do TTC (5.4.5).
-
-#### 5.4.10 Complementar os avisos com outros sensores (parte 2)
-As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem velocidades. Os outros sensores chegam como tópicos ROS no mesmo `ROS_DOMAIN_ID`, com o TF para o `base_link` e o mesmo relógio (NTP, 3.12), e juntam-se pelo instante (`header.stamp`).
-
-| Aviso | Sensor | O que resolve | Como se junta |
-|---|---|---|---|
-| Mudança de faixa | **LiDAR / radar traseiro** | distância e velocidade **medidas** até 50–100 m, também de noite | **na grelha**: a grelha do LiDAR junta-se à das câmaras célula a célula (`grelha_local.py`); **nos objetos**: cada aglomerado é projetado na imagem (`geometria.py`) e associado à caixa do YOLO, ficando com a posição e a velocidade do LiDAR e a classe da câmara |
-| Mudança de faixa | **Velocidade e pisca** (CAN, odometria + GNSS) | quando a mudança é pedida; objetos parados | aviso **ativo** só com o pisca desse lado; `ttc_mudanca_s` cresce com a velocidade |
-| Saída de faixa | **Câmara da frente** (outro grupo) | as linhas **à frente** do carro: orientação e curvatura | as linhas no `base_link` entram no mesmo ajuste (`EstimadorFaixas`), com mais peso à câmara que as vê mais perto |
-| Saída de faixa | **IMU / odometria e pisca** | TLC logo na primeira imagem; saída intencional sem aviso | velocidade lateral = v · sin(ângulo da linha); TLC = distância / velocidade lateral; com o pisca, só o perigo |
-| Saída de faixa | **LiDAR de 4 feixes** | estradas **sem linhas** pintadas | o lancil (degrau de 10–15 cm) entra no estimador como "limite da estrada" |
-| Colisão | **LiDAR / radar traseiro** | **TTC medido** (distância / velocidade de aproximação); um só objeto nas duas câmaras; objetos cortados | associação objeto a objeto e seguimento no `base_link` (por exemplo, filtro de Kalman); o `ttc_s` vem do LiDAR quando há associação |
-| Colisão | **Velocidade do carro** | separar o que se move do que está parado (colisão traseira num semáforo) | velocidade absoluta = relativa + a do carro; limiares e `segue colado` em segundos (regra dos 2 segundos) |
-
-**No código:** o `decisao.DecisaoLocal` passa a receber também essas medições (um `atualizar_lidar(pontos ou objetos, t_ns)` e o estado do carro: velocidade, taxa de viragem, pisca); os avisos ficam iguais por fora (os mesmos tópicos e estados), com valores melhores.
 
 ---
 
@@ -1348,3 +1503,33 @@ A pasta `data/` pode ser outra (o disco externo): `DADOS` no `.env` (1.6).
 * Deteção de objetos: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (licença AGPL-3.0), pré-treinado no COCO e utilizado em formato ONNX.
 * Mapa da janela de resultados: [OpenStreetMap](https://www.openstreetmap.org/copyright) (© contribuidores do OpenStreetMap), com o [TkinterMapView](https://github.com/TomSchimansky/TkinterMapView); janelas com o [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
 * Verifique as condições de utilização do CULane, do BDD100K, do UnLanedet, do YOLOP e do Ultralytics antes de usar os modelos fora do contexto académico.
+
+---
+
+## Compatibilidade com a Parte 2
+
+### Integração no ROS 2
+
+O ramo `Main-2` destina-se à integração da Parte 2 e recebe as atualizações comuns. O modo online usa ROS 2 Jazzy em Docker, com o workspace `src/` construído com `colcon` e serviços separados para perceção e visualização. As interfaces publicam tipos padrão como `sensor_msgs/Image`, `sensor_msgs/CompressedImage`, `nav_msgs/OccupancyGrid` e `tf2_msgs/TFMessage`. [Arquitetura](#arquitetura) · [Serviços](#32-ficheiros-e-serviços)
+
+O nó de perceção recebe as imagens nos mesmos tópicos quando vêm das câmaras ou de um bag. Esta interface permite a outros grupos reutilizá-lo sem as câmaras e prevê a ligação a um simulador que publique nesses tópicos. As medições de deteções por segundo, latência e tempos por modelo em CPU e GPU servem de referência para a integração. [Reprodução de um bag](#311-reproduzir-um-bag-no-docker-sem-câmaras) · [Frequência e latência](#frequência-e-latência)
+
+### Sensores e sincronização
+
+Para combinar dados de vários sensores, os tópicos ROS devem usar o mesmo `ROS_DOMAIN_ID`, transformações para `base_link` e relógios sincronizados por NTP. A associação usa os carimbos `header.stamp`. Os tópicos adicionais podem ficar no mesmo bag MCAP, com os instantes da sessão. Os dados GNSS poderão fornecer as referências do percurso que, na Parte 1, são marcadas manualmente. [Verificação NTP](#312-hora-certa-do-pc-ntp)
+
+A tabela apresenta possibilidades de integração para complementar as estimativas das câmaras.
+
+| Aviso | Sensor | O que resolve | Como se junta |
+|---|---|---|---|
+| Mudança de faixa | **LiDAR / radar traseiro** | distância e velocidade **medidas** até 50–100 m, também de noite | **na grelha**: a grelha do LiDAR junta-se à das câmaras célula a célula (`grelha_local.py`); **nos objetos**: cada aglomerado é projetado na imagem (`geometria.py`) e associado à caixa do YOLO, ficando com a posição e a velocidade do LiDAR e a classe da câmara |
+| Mudança de faixa | **Velocidade e pisca** (odometria + GNSS) | quando a mudança é pedida; objetos parados | aviso **ativo** só com o pisca desse lado; `ttc_mudanca_s` cresce com a velocidade |
+| Saída de faixa | **Câmara da frente** (outro grupo) | as linhas **à frente** do carro: orientação e curvatura | as linhas no `base_link` entram no mesmo ajuste (`EstimadorFaixas`), com mais peso à câmara que as vê mais perto |
+| Saída de faixa | **IMU / odometria e pisca** | TLC logo na primeira imagem; saída intencional sem aviso | velocidade lateral = v · sin(ângulo da linha); TLC = distância / velocidade lateral; com o pisca, só o perigo |
+| Saída de faixa | **LiDAR de 4 feixes** | estradas **sem linhas** pintadas | o lancil (degrau de 10–15 cm) entra no estimador como "limite da estrada" |
+| Colisão | **LiDAR / radar traseiro** | **TTC medido** (distância / velocidade de aproximação); um só objeto nas duas câmaras; objetos cortados | associação objeto a objeto e seguimento no `base_link` (por exemplo, filtro de Kalman); o `ttc_s` vem do LiDAR quando há associação |
+| Colisão | **Velocidade do carro** | separar o que se move do que está parado (colisão traseira num semáforo) | velocidade absoluta = relativa + a do carro; limiares e `segue colado` em segundos (regra dos 2 segundos) |
+
+No código, `decisao.DecisaoLocal` poderá receber medições de LiDAR e dados do veículo, como velocidade, taxa de viragem e estado do pisca. A integração poderá manter os tópicos e os estados atuais dos avisos.
+
+> As interfaces ROS 2 estão preparadas para a integração, contudo, poderão ser necessárias atualizações próprias derivadas da associação de outros sensores e respetiva sincronização. Branch `Main-2` em desenvolvimento.
