@@ -1,0 +1,51 @@
+# Gerado pelo colcon
+build/
+install/
+log/
+
+# Dados: bags, gravações do online, registos do offline e resultados (ficam no disco/SSD, não no GitHub)
+data/*
+!data/.gitkeep
+*.mcap
+*.mp4
+# pastas antigas (antes de data/): podem ser movidas para data/ (README, 1.5)
+data_offline/
+data_realtime_inter/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+meu_ambiente/
+.pytest_cache/
+
+# Ficheiros do Astra SDK (caso ainda estejam na pasta)
+bin/
+lib/
+include/
+samples/
+SimpleColorViewer-SFML
+
+# Deteção de linhas: ambiente de exportação e pesos originais do UnLanedet (não vão para o git)
+.venv-exportar/
+pesos/
+*.pth
+src/va_g05/modelos/teste_linhas.png
+
+# Código local do CLRNet original (já não é usado: o modelo está em src/va_g05/modelos/linhas.onnx)
+CLRNet/
+
+# Scripts pessoais e de teste (ficam só no PC de quem os usa)
+corrigir_calibracao.py
+processar_video_teste.py
+
+# Modelo do UFLDv2 da branch Extra-Line-Comparison (866 MB): fica na pasta ao mudar para o main
+comparacao_linhas/modelos/ufld.onnx
+comparacao_linhas/modelos/ufld.parcial
+data_comparacao/
+
+# Imagens e notas para o relatório (geradas localmente; não vão para o git)
+relatorio/
+# Referência marcada à mão e métricas (4.11): ficam no PC de quem marca; os números vão para o README
+docs/referencia/

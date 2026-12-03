@@ -1,0 +1,164 @@
+# Montagem das câmaras no carro e grelha local (G5, projeto 3: câmaras laterais).
+#
+# Referencial do carro (base_link, convenção ROS REP-103/105): x para a frente, y para a esquerda,
+# z para cima; origem no chão, ao centro do eixo traseiro. Distâncias em metros, ângulos em graus.
+# Os valores da montagem podem ser atualizados após nova medição e são lidos pelo online
+# (processar_tempo_real.py: TF e grelha) e pelo offline (processar_bag.py: vista de cima).
+#
+# Orientação de cada câmara, a partir de "olhar para trás" (como um retrovisor):
+#   rotacao_para_fora_graus  quanto roda para fora do carro (para a esquerda na câmara esquerda,
+#                            para a direita na câmara direita); 0 = exatamente para trás
+#   inclinacao_baixo_graus   quanto aponta para baixo (0 = horizontal)
+#   rotacao_eixo_graus       rotação em torno do eixo ótico (0 = horizonte nivelado)
+# sentido: "tras" ou "frente" (para câmaras viradas para a frente, rotacao_para_fora roda a partir
+# de "olhar para a frente").
+#
+# As posições (x, y, z) foram medidas manualmente no carro e têm incerteza de medição.
+# A rotação e a inclinação foram medidas manualmente na montagem e reajustadas a partir do vídeo
+# de 27/11/2026 pelo ponto de fuga das linhas da estrada, usando a mediana de ~300 imagens por câmara.
+#
+# mascara_carro: o contorno (píxeis da imagem corrigida, 640x480) do que a câmara vê do PRÓPRIO carro
+# (barra do tejadilho, suportes, carroçaria). Essa parte da imagem não mostra o chão: as células da
+# grelha que lá caem ficam desconhecidas, e as caixas do YOLO que estão sobretudo lá dentro (o próprio
+# carro detetado como "car" / "truck") são ignoradas na grelha e nos avisos. Com outra resolução, o
+# contorno é escalado. Como foi medido e como o refazer: README, 5.4.8.
+#
+# corte_linhas: fração da imagem que o CLRNet corta em cima nesta câmara (treinado no CULane com 46%, o
+# céu acima do horizonte). As duas câmaras estão inclinadas de forma ligeiramente diferente (horizonte a
+# 12% da imagem na 5 e a 19% na 8) e veem a estrada de forma diferente; o corte foi afinado para cada uma
+# por iterações no vídeo real (README, 5.4.8). Também "horizonte" (pela montagem) ou "modelo" (o do
+# linhas.json). No offline, --corte-linhas sobrepõe-se às duas.
+
+grupo: g05                # namespace dos tópicos (/g05/grelha_local)
+frame_carro: base_link
+
+camaras:
+  "5":                    # câmara esquerda
+    lado: esquerda
+    sentido: tras
+    x: 1.55               # distância à frente do eixo traseiro, ~10 cm atrás dos retrovisores
+    y: 0.60               # metade da distância entre as duas câmaras (positivo à esquerda)
+    z: 1.75               # altura ao chão (tejadilho + suporte)
+    rotacao_para_fora_graus: 20.5     # reajustada pelo vídeo após medição manual
+    inclinacao_baixo_graus: 16.25     # reajustada pelo vídeo após medição manual
+    rotacao_eixo_graus: 0
+    corte_linhas: 0.16                # afinado (README, 5.4.8)
+    mascara_carro: [[50, 40], [135, 40], [140, 150], [200, 240], [255, 330], [280, 410], [245, 480], [0, 480], [0, 140], [50, 140]]
+  "8":                    # câmara direita
+    lado: direita
+    sentido: tras
+    x: 1.55
+    y: -0.60
+    z: 1.75
+    rotacao_para_fora_graus: 20.25    # reajustada pelo vídeo após medição manual
+    inclinacao_baixo_graus: 15.25     # reajustada pelo vídeo após medição manual
+    rotacao_eixo_graus: 0
+    corte_linhas: 0.46                # afinado (README, 5.4.8); o mesmo do CULane
+    mascara_carro: [[640, 60], [525, 60], [525, 100], [548, 105], [548, 180], [515, 230], [470, 330], [415, 370], [420, 480], [640, 480]]
+
+# Contorno do próprio carro no base_link (fica livre na grelha: é onde o carro está).
+carro:
+  frente: 3.0             # m à frente do eixo traseiro
+  tras: -0.6              # m atrás do eixo traseiro (negativo)
+  largura: 1.5
+
+# Grelha local (contrato da aula 10: nav_msgs/OccupancyGrid no base_link; -1 desconhecido, 0 livre,
+# 100 ocupado). Com câmaras viradas para trás, a grelha estende-se para trás (x negativo).
+grelha:
+  resolucao: 0.2          # m por célula
+  x_min: -30.0
+  x_max: 10.0
+  y_min: -10.0
+  y_max: 10.0
+  distancia_maxima: 25.0  # além disto (medido a partir da câmara) a projeção no chão é pouco fiável
+  distancia_minima: 2.5   # mais perto do que isto a câmara vê sobretudo o próprio carro: fica desconhecido
+  comprimento_veiculo: 4.5   # profundidade marcada atrás da base de cada veículo detetado (m)
+  validade_s: 1.0         # a camada de uma câmara sem imagem nova há mais do que isto passa a desconhecida
+
+# Os três avisos (decisao.py: os mesmos no online e no offline). Distâncias aproximadas (chão plano),
+# tempos em segundos. README, secção 5.4.
+
+# Aviso de mudança de faixa (aviso_faixa.py): para cada lado, a faixa ao lado do carro, do ângulo morto
+# até x_tras metros para trás, e os veículos dessa faixa que se aproximam (até x_tras_aproximacao).
+aviso_faixa:
+  modo_faixa: auto        # onde está a faixa ao lado: auto (pelas linhas detetadas quando há, senão pelo
+                          # centro), linhas (só pelas linhas; sem linhas: SEM_INFORMACAO) ou centro
+                          # (supõe o carro no centro da sua faixa)
+  largura_faixa: 3.5      # m; no modo centro, a faixa ao lado vai de largura/2 a 1,5 x largura para o lado
+  x_tras: -20.0           # m (atrás do eixo traseiro) até onde se procura um veículo na faixa ao lado
+  x_frente: 2.0           # m (à frente do eixo traseiro)
+  x_angulo_morto: -6.0    # um veículo mais perto do que isto (x >= -6 m) está no ângulo morto
+  min_vista: 0.5          # fração mínima da zona vista pelas câmaras (senão: SEM_INFORMACAO)
+  min_vista_angulo_morto: 0.2   # fração mínima do ângulo morto vista (senão: SEM_INFORMACAO)
+  max_nao_circulavel: 0.6 # acima desta fração "não circulável" (passeio, berma): SEM_FAIXA
+  min_celulas_veiculo: 4  # células de um veículo na zona para contar como OCUPADA (0,2 m x 0,2 m cada)
+  x_tras_aproximacao: -30.0   # m; um veículo da faixa ao lado que se aproxima conta até aqui atrás
+  ttc_mudanca_s: 4.0      # s; um veículo da faixa ao lado que chega junto do carro antes disto: OCUPADA
+  manter_ocupada_s: 1.5   # s; OCUPADA mantém-se após o último veículo visto (passa pela frente, não vista)
+  # linhas (modos auto e linhas)
+  x_referencia_linhas: -3.0     # m; onde se compara a posição das linhas (perto do carro)
+  min_comprimento_linha: 3.0    # m; linhas projetadas mais curtas não contam
+  max_inclinacao_linha: 0.25    # inclinação máxima de uma linha em relação ao carro (0,25 = 14 graus)
+  validade_linhas_s: 1.5        # uma linha deixa de contar se não for vista há mais do que isto
+  suavizacao_linhas: 0.5        # peso da linha nova na média com a anterior (1 = sem suavização)
+  # tipo da linha da própria faixa (tipo_linha.py): LIVRE - PODE MUDAR (tracejada) / NÃO PODE MUDAR (contínua)
+  tipo_linha:
+    x_ini: -2.0             # m; troço da linha (atrás do eixo traseiro) onde se olha para a pintura
+    x_fim: -22.0
+    passo_m: 0.2
+    lado_m: 0.4             # m; o asfalto com que se compara, para cada lado da pintura
+    deslocamento_m: 0.25    # m; (reta) a posição é aproximada: procura-se a pintura até isto para cada lado
+    deslocamento_deteccao_m: 0.1  # m; o mesmo na linha do CLRNet (os pontos estão em cima da pintura)
+    min_comprimento_m: 4.0  # m de linha do CLRNet vista (senão: não se sabe)
+    extensao_m: 5.0         # m; olha-se também até isto para lá de cada ponta da linha do CLRNet (que acaba
+                            # onde acaba a pintura: um traço comprido sozinho parecia contínua)
+    contraste_min: 25       # níveis de cinzento a mais do que o asfalto dos dois lados: pintado
+    min_pontos: 25          # pontos da linha vistos na imagem (senão: não se sabe)
+    frac_min: 0.2           # menos pintado do que isto: linha não vista ou gasta (não se sabe)
+    frac_continua: 0.8      # pelo menos isto pintado, e um troço pintado >= min_continua_m: contínua
+    min_continua_m: 10.0    # m; mais comprido do que um traço (senão pode ser um traço só, mesmo dos compridos)
+    frac_max_tracejada: 0.7 # tracejada: até isto pintado, 2 ou mais traços de min_traco_m a max_traco_m, intervalo >= min_intervalo_m
+    min_traco_m: 0.6
+    max_traco_m: 6.0        # um troço pintado mais comprido não é um traço (contínua meio tapada: não se sabe)
+    min_intervalo_m: 1.0
+    validade_s: 2.0         # o tipo de cada lado vem das imagens dos últimos 2 s:
+    min_votos: 2            # pelo menos 2 com tipo, todas iguais (contínua numas e tracejada noutras: não se sabe)
+
+# Aviso de saída de faixa (aviso_saida_faixa.py): a linha da própria faixa de cada lado, vista pelas câmaras.
+aviso_saida_faixa:
+  limiar_perto_m: 0.3     # m entre o lado do carro e a linha: abaixo disto, PERTO
+  tlc_aviso_s: 1.0        # s até chegar à linha (a aproximar-se): abaixo disto, A_APROXIMAR
+  janela_s: 1.0           # s de amostras para o ritmo de aproximação à linha
+  min_amostras: 3
+  min_ritmo_m_s: 0.05     # aproximações mais lentas do que isto não contam
+  distancia_max_m: 2.5    # uma "linha interior" mais longe do que isto não é a da própria faixa
+  # berma: sem linha do CLRNet desse lado, a borda da área circulável do YOLOP na grelha (só para este
+  # aviso, não é desenhada), com a mesma distância máxima (distancia_max_m). README, 5.4.4.
+  usar_berma: true
+  berma_x_min: -10.0      # m; x (atrás do eixo traseiro) onde se procura a borda
+  berma_x_max: -2.0
+  berma_passo: 0.4        # m entre os x
+  berma_min_livre_m: 0.8  # m de chão circulável antes de uma berma nova (senão não conta)
+  berma_min_pontos: 0.5   # fração mínima dos x com borda (depois de tirar os que se afastam da reta)
+  berma_residuo_m: 0.3    # m; pontos mais longe do que isto da reta ficam de fora
+  berma_max_inclinacao: 0.1   # a borda tem de estar quase paralela ao carro
+  berma_janela_m: 0.4     # m; uma berma já seguida só aceita pontos a menos disto da anterior
+  validade_berma_s: 1.5   # a berma conta durante isto depois de vista (como as linhas)
+
+# Aviso de colisão (aviso_colisao.py): pelo tempo até contacto (crescimento das caixas na imagem).
+aviso_colisao:
+  ttc_aviso_s: 3.0        # s; um objeto numa zona de interesse (atrás ou nas faixas ao lado) que chega antes: AVISO
+  ttc_perigo_s: 1.5       # s; antes disto: PERIGO
+  x_perto_atras: -8.0     # m; um veículo na própria faixa, atrás, mais perto do que isto: ATENCAO (segue colado)
+  x_tras_max: -30.0       # m; objetos mais atrás não contam
+  fracao_grande: 0.45     # sem posição no chão: com TTC de perigo e altura >= esta fração da imagem: PERIGO
+
+# Seguimento dos objetos entre imagens (seguimento.py) e tempo até contacto.
+seguimento:
+  iou_minimo: 0.25        # sobreposição mínima entre a caixa nova e a anterior para ser o mesmo objeto
+  max_ausencia_s: 0.8     # um objeto não visto há mais do que isto é esquecido
+  janela_s: 1.5           # s de amostras para o tempo até contacto
+  min_amostras: 3
+  min_intervalo_s: 0.25   # s mínimos entre a primeira e a última amostra
+  ttc_maximo_s: 8.0       # tempos até contacto maiores do que isto contam como "não se aproxima"
+  margem_borda_px: 3      # caixas a menos disto da borda da imagem estão cortadas (não servem para o TTC)

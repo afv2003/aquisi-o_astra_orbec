@@ -1,0 +1,20 @@
+image_width: 640
+image_height: 480
+camera_name: astra_rgb_5
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [595.870567, 0, 321.224113, 0, 596.1988055, 236.0710125, 0, 0, 1]
+distortion_model: plumb_bob
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.1752147919, -0.2762930753, 0.0003149296707, -0.0008052850911, 0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1, 0, 0, 0, 1, 0, 0, 0, 1]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [612.5003021, 0, 320.8113684, 0, 0, 613.1268047, 236.1910656, 0, 0, 0, 1, 0]
