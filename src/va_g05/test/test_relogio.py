@@ -123,10 +123,13 @@ def test_juntar_marzullo():
 
 def test_acertar(monkeypatch):
     """--acertar: passo igual ao desvio medido; nada se o desvio está dentro da incerteza ou sem consenso."""
+    agora_ns = 1_700_000_000_000_000_000
     passos = []
-    monkeypatch.setattr(relogio.time, "clock_settime_ns", lambda relogio_id, ns: passos.append(ns - time.time_ns()))
+    monkeypatch.setattr(relogio.time, "time_ns", lambda: agora_ns)
+    monkeypatch.setattr(relogio.time, "CLOCK_REALTIME", 0, raising=False)
+    monkeypatch.setattr(relogio.time, "clock_settime_ns",
+                        lambda relogio_id, ns: passos.append((relogio_id, ns - agora_ns)), raising=False)
     assert relogio.acertar({"consistente": True, "desvio_ms": 1210.0, "incerteza_ms": 56.0}) == 1210.0
-    assert abs(passos[0] / 1e6 - 1210) < 5
     assert relogio.acertar({"consistente": True, "desvio_ms": 3.0, "incerteza_ms": 20.0}) is None
     assert relogio.acertar({"consistente": False, "desvio_ms": None, "incerteza_ms": None}) is None
-    assert len(passos) == 1
+    assert passos == [(0, 1_210_000_000)]
