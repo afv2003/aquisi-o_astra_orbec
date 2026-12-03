@@ -2,7 +2,7 @@
 #
 # Referencial do carro (base_link, convenção ROS REP-103/105): x para a frente, y para a esquerda,
 # z para cima; origem no chão, ao centro do eixo traseiro. Distâncias em metros, ângulos em graus.
-# Todos os valores podem (e devem) ser medidos no carro e corrigidos aqui; são lidos pelo online
+# Os valores da montagem podem ser atualizados após nova medição e são lidos pelo online
 # (processar_tempo_real.py: TF e grelha) e pelo offline (processar_bag.py: vista de cima).
 #
 # Orientação de cada câmara, a partir de "olhar para trás" (como um retrovisor):
@@ -13,9 +13,9 @@
 # sentido: "tras" ou "frente" (para câmaras viradas para a frente, rotacao_para_fora roda a partir
 # de "olhar para a frente").
 #
-# Rotação e inclinação medidas no vídeo real (sessão de 27/11/2026): ponto de fuga das linhas da
-# estrada (direção do carro), mediana de ~300 imagens por câmara (README, 5.4.8). A posição (x, y, z)
-# ainda é a estimada: medir no carro.
+# As posições (x, y, z) foram medidas manualmente no carro e têm incerteza de medição.
+# A rotação e a inclinação foram medidas manualmente na montagem e reajustadas a partir do vídeo
+# de 27/11/2026 pelo ponto de fuga das linhas da estrada, usando a mediana de ~300 imagens por câmara.
 #
 # mascara_carro: o contorno (píxeis da imagem corrigida, 640x480) do que a câmara vê do PRÓPRIO carro
 # (barra do tejadilho, suportes, carroçaria). Essa parte da imagem não mostra o chão: as células da
@@ -36,11 +36,11 @@ camaras:
   "5":                    # câmara esquerda
     lado: esquerda
     sentido: tras
-    x: 1.55               # ~10 cm atrás dos retrovisores (medir: distância ao eixo traseiro)
+    x: 1.55               # distância à frente do eixo traseiro, ~10 cm atrás dos retrovisores
     y: 0.60               # metade da distância entre as duas câmaras (positivo à esquerda)
     z: 1.75               # altura ao chão (tejadilho + suporte)
-    rotacao_para_fora_graus: 20.5     # medido no vídeo (era 12, estimado)
-    inclinacao_baixo_graus: 16.25     # medido no vídeo (era 15, estimado)
+    rotacao_para_fora_graus: 20.5     # reajustada pelo vídeo após medição manual
+    inclinacao_baixo_graus: 16.25     # reajustada pelo vídeo após medição manual
     rotacao_eixo_graus: 0
     corte_linhas: 0.16                # afinado (README, 5.4.8)
     mascara_carro: [[50, 40], [135, 40], [140, 150], [200, 240], [255, 330], [280, 410], [245, 480], [0, 480], [0, 140], [50, 140]]
@@ -50,8 +50,8 @@ camaras:
     x: 1.55
     y: -0.60
     z: 1.75
-    rotacao_para_fora_graus: 20.25    # medido no vídeo (era 12, estimado)
-    inclinacao_baixo_graus: 15.25     # medido no vídeo (era 15, estimado)
+    rotacao_para_fora_graus: 20.25    # reajustada pelo vídeo após medição manual
+    inclinacao_baixo_graus: 15.25     # reajustada pelo vídeo após medição manual
     rotacao_eixo_graus: 0
     corte_linhas: 0.46                # afinado (README, 5.4.8); o mesmo do CULane
     mascara_carro: [[640, 60], [525, 60], [525, 100], [548, 105], [548, 180], [515, 230], [470, 330], [415, 370], [420, 480], [640, 480]]

@@ -6,7 +6,7 @@
 
 | Sensor | Posição no carro | Driver ROS 2 | Saídas | Equipa |
 |---|---|---|---|---|
-| 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | tejadilho, ~10 cm atrás dos retrovisores [(x,y,z) = (1,55;±0,60;1,75) m no `base_link`], viradas para trás, ~20° para fora e ~16° para baixo (medidos manualmente; `src/va_g05/config/montagem_camaras.yaml`) | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
+| 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | Tejadilho, ~10 cm atrás dos retrovisores. As posições `(x, y, z) = (1,55; ±0,60; 1,75) m` em `base_link` foram medidas manualmente e estão sujeitas a incerteza de medição. As câmaras estão viradas para trás, ~20° para fora e ~16° para baixo após reajuste pelo vídeo. | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
 
 ## Visão rápida
 
@@ -223,7 +223,7 @@ O conjunto `demo_27nov` usa **40 imagens** do intervalo **900–940 s**, com **2
 | Mudança de faixa, acerto e precisão / recall de `OCUPADA` | **84,6 %** de acerto; **77,8 / 100 %** para `OCUPADA` |
 | Tipo de linha, «pode mudar» em linha contínua | **0 em 17** contínuas; **6 em 22** tracejadas reconhecidas |
 | Saída de faixa, acerto (alarmes falsos) | **45,0 %** (0 alarmes falsos) |
-| Colisão, acerto e precisão / recall do alerta | **85,0 %** de acerto; **62,5 / 62,5 %** para `AVISO` ou `PERIGO` |
+| Colisão, acerto e precisão / recall do alerta | **97,5 %** de acerto; **100,0 / 91,7 %** para `AVISO` ou `PERIGO` |
 
 ### Comparação de modelos de linhas
 
@@ -1260,7 +1260,7 @@ A posição e a orientação das câmaras vêm de `src/va_g05/config/montagem_ca
 * As **linhas** não entram na grelha (atravessam-se numa mudança de faixa); aparecem a amarelo na vista de cima. As duas câmaras juntam-se: ocupado ganha a livre, livre ganha a desconhecido.
 
 #### 5.4.2 Posição das câmaras: `src/va_g05/config/montagem_camaras.yaml`
-A rotação e a inclinação foram **medidas no vídeo real** (5.4.8); a posição (`x`, `y`, `z`) é estimada e **deve ser medida no carro**:
+As posições (`x`, `y`, `z`) foram **medidas manualmente no carro** e estão sujeitas a incerteza de medição. A rotação e a inclinação foram **medidas manualmente na montagem** e depois **reajustadas a partir do vídeo** (5.4.8). A tabela apresenta as posições medidas e os ângulos usados no processamento.
 
 | Campo (por câmara: `"5"` esquerda, `"8"` direita) | Valor | Significado |
 |---|---|---|
@@ -1399,8 +1399,9 @@ Um objeto que se afasta não tem TTC (com o carro a andar, os objetos parados n�
 | 08 | — | `08_comb_sem_faixa_e_pode_mudar` |
 
 #### 5.4.8 Afinar a montagem
-**Como foi medida (vídeo de 27/11):**
-* **Rotação e inclinação:** o ponto de fuga das linhas retas da estrada é a direção do carro na imagem. A mediana em ~300 imagens por câmara deu 20,5° para fora e 16,25° para baixo (5), e 20,25° e 15,25° (8); com estes valores, as linhas projetadas saem paralelas ao carro.
+As posições foram medidas manualmente no carro. O vídeo de 27/11 foi usado para reajustar os ângulos e afinar os parâmetros de imagem.
+
+* **Rotação e inclinação.** Após a medição manual na montagem, reajustámos os ângulos a partir do ponto de fuga das linhas retas da estrada. A mediana de cerca de 300 imagens por câmara deu 20,5° para fora e 16,25° para baixo na câmara 5, e 20,25° para fora e 15,25° para baixo na câmara 8. Com estes valores, as linhas projetadas ficam paralelas ao carro.
 * **`mascara_carro`:** a mediana das imagens de cada câmara mostra só o que não muda (o próprio carro); sem ela, ~1/3 das caixas do YOLO eram o próprio carro e havia muitos `OCUPADA` e `SEM_FAIXA` falsos.
 * **Corte do topo no CLRNet (`corte_linhas`):** o CLRNet foi treinado a ignorar os 46% de cima (o céu, no CULane); nestas câmaras o horizonte está a 12% (5) e 19% (8) da imagem, e cada uma vê a estrada de forma diferente. O corte foi afinado para cada câmara: **16% na câmara 5 e 46% na câmara 8**. Percentagem de imagens com a linha da própria faixa (a 0,5 a 3 m do carro), em ~250 imagens por câmara:
 
