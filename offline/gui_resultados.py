@@ -351,12 +351,12 @@ class TabResumo(ctk.CTkFrame):
         classes = mod.get("objetos", {}).get("classes")
         if isinstance(classes, list):
             pares.append(("Classes", ", ".join(classes)))
+        sufixo = " · duas câmaras" if len(self.cams) > 1 else ""
         if proc.get("imagens_por_segundo"):
-            txt = (f"{proc['imagens_por_segundo']:.1f} imagens/s "
-                   f"({'com' if proc.get('com_interface') else 'sem'} janela)")
-            if len(self.cams) > 1:
-                txt += " - somando as duas câmaras"
-            pares.append(("Velocidade", txt))
+            pares.append(("Só processamento", f"{proc['imagens_por_segundo']:.1f} imagens/s{sufixo}"))
+        if proc.get("imagens_por_segundo_real"):
+            janela = "com janela" if proc.get("com_interface") else "sem janela"
+            pares.append(("Ritmo efetivo", f"{proc['imagens_por_segundo_real']:.1f} imagens/s ({janela}){sufixo}"))
         linhas_chave_valor(c, pares)
         # --- Linhas e área circulável, deteções por categoria e veículos (gui_comum.py) ---
         gui_comum.desenhar_deteccoes(self.corpo, resumo, mod)

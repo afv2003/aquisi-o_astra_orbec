@@ -1,14 +1,16 @@
 # Aquisição e Processamento de Imagem em ROS 2 (Jazzy)
 
-**G5, projeto 3: câmaras laterais.** Duas câmaras Orbbec Astra no tejadilho, viradas para trás (como retrovisores), dão a grelha local e três avisos: mudança de faixa, saída de faixa e colisão.
+**G5 · Projeto 3 · Câmaras laterais.** Duas Orbbec Astra no tejadilho do ATLASCAR2, viradas para trás, detetam objetos, linhas e área circulável. A perceção produz uma grelha local e três avisos: mudança de faixa, saída de faixa e colisão.
 
 > **Ramo `Main-2` (parte 2).** O `main` (parte 1) com a integração da aula 11 e a preparação para os outros sensores do carro: o pacote comum `va_manobras` e os perfis `manobra` e `planeamento` (3.16); a gravação, a reprodução e o uso do GNSS, da odometria, do TF e da estrada (`/estrada/centro`) de outros grupos (3.15); os avisos em coordenadas de Frenet quando há estrada (5.4.3 a 5.4.5); o GNSS no mapa do offline (4.10.2); e o plano da parte 2. Sem esses tópicos, tudo funciona como no `main`. Recebe o `main` com `git merge main`.
 
-*Resultados numa sessão real (desempenho face a uma referência marcada à mão, frequência, avisos ao longo do tempo): secção [Resultados](#resultados).*
+[Como correr](#como-correr) · [Resultados](#resultados) · [Demonstração](#demonstração) · [Guia completo](#índice)
 
 | Sensor | Posição no carro | Driver ROS 2 | Saídas | Equipa |
 |---|---|---|---|---|
 | 2 × Orbbec Astra (RGB, 640×480, 30 Hz): **5** esquerda, **8** direita | tejadilho, ~10 cm atrás dos retrovisores (x 1,55 m, y ±0,60 m, z 1,75 m no `base_link`), viradas para trás, ~20° para fora e ~16° para baixo (medidos no vídeo, 5.4.8; `src/va_g05/config/montagem_camaras.yaml`) | `usb_cam` (+ `compressed_image_transport`) | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` → `/g05/grelha_local` e os três avisos | G5<br>Alexandre Vieira, 108427<br>Rodrigo Malheiro, 115320 |
+
+## Visão rápida
 
 ### Arquitetura
 
@@ -39,7 +41,7 @@ câmaras 5 e 8 ─▶ usb_cam ─▶ /camara<N>/image_raw ─▶ percecao ─▶
 
 | Tópico | Tipo | `frame_id` | Frequência | QoS (publicador) |
 |---|---|---|---|---|
-| `/camara5/image_raw`, `/camara8/image_raw` | `sensor_msgs/Image` (bgr8, 640×480) | `camara5`, `camara8` | 30 Hz | reliable, volatile, keep last 10 (`usb_cam`); a perceção subscreve em *sensor data* (best effort) |
+| `/camara5/image_raw`, `/camara8/image_raw` | `sensor_msgs/Image` (cor, 640×480) | `camara5`, `camara8` | 30 Hz | reliable, volatile, keep last 10 (`usb_cam`); a perceção subscreve em *sensor data* (best effort) |
 | `/camara<N>/image_raw/compressed` | `sensor_msgs/CompressedImage` (JPEG, qualidade 95) | `camara<N>` | 30 Hz | reliable, keep last 10 |
 | `/camara<N>/processamento/dados_deteccoes` | `std_msgs/String` (JSON, com `stamp_ns` da imagem) | — (coordenadas na imagem da câmara) | uma por imagem processada (na reprodução medida, ~1,7–1,8 Hz por câmara em CPU e ~11,7–12,7 Hz em GPU, com duas câmaras; Resultados) | reliable, keep last 10 |
 | `/g05/grelha_local` | `nav_msgs/OccupancyGrid` (0,2 m; x −30 a 10 m, y −10 a 10 m) | `base_link` | uma por imagem processada | reliable, keep last 10 |
@@ -83,9 +85,9 @@ docker compose --profile manobra --profile foxglove up                    # aula
 
 Os bags não vão para o GitHub (`data/` está no `.gitignore`). Na parte 2, o bag leva também o GNSS, a odometria, o TF do carro e a estrada de outros grupos, se existirem na rede (3.15).
 
-### Resultados
+## Resultados
 
-Sessão real de 27/11 (~20 min de vídeo, 16 trechos; **autoestrada = trecho 3**, **estrada = os outros**). Os números saem das ferramentas do repositório (4.11, 3.13); as tabelas completas e as imagens ficam no relatório.
+Sessão real de 27/11 (19 min 45 s de sessão, **11 min 54 s de vídeo** em 16 trechos). A avaliação usa o trecho 3 como autoestrada e os restantes como estrada. A aquisição foi feita em modo de só gravação. Os resultados de perceção foram obtidos depois, em reprodução no Docker e em offline. O relógio de aquisição tinha um desvio reportado de +1,21 s face ao NTP. Os tempos relativos usam os carimbos do próprio bag.
 
 **Deteção e avisos face a uma referência marcada à mão** (`offline/metricas_referencia.py`, 4.11): 200 imagens escolhidas ao acaso, 50 por câmara em autoestrada e 50 por câmara em estrada, marcadas por inspeção visual (objetos, linhas, área circulável e o estado dos quatro avisos do lado da câmara); avisos com 2 s de vídeo antes de cada imagem.
 
@@ -101,7 +103,7 @@ Sessão real de 27/11 (~20 min de vídeo, 16 trechos; **autoestrada = trecho 3**
 
 * Os veículos são quase todos encontrados; os falsos positivos repetem-se: caixas duplicadas em carros estacionados, o suporte do lidar e sinais como "stop sign".
 * As linhas são o ponto fraco (5.1.5, 5.4.8): quase só a mais próxima, muito precisa na autoestrada; na estrada, os lancis contam como erro (regra do CULane).
-* Os avisos falham sobretudo por falta de linhas e pela área circulável: berma larga dada como faixa LIVRE (autoestrada), carros estacionados como OCUPADA (estrada). Nunca houve alarme falso de saída de faixa, e o "pode mudar" quase nunca aparece em erro. Os alertas de colisão estão sempre certos, mas chegam tarde a quem já está ao lado.
+* Os avisos falham sobretudo por falta de linhas e pela área circulável: berma larga dada como faixa LIVRE na autoestrada, carros estacionados como OCUPADA em estrada. Na amostra, não houve alarmes falsos de saída de faixa e cinco dos catorze alertas de colisão marcados foram detetados, sem falsos positivos de colisão.
 * Limites da medida: uma sessão, de dia e com tempo seco; marcação a olho.
 
 ![Referência e processamento](docs/img/referencia_exemplo.jpg)
@@ -152,7 +154,9 @@ Em A5 chegaram menos imagens ao nó (19,73 / 21,61 img/s, contra 28,40 / 28,82 e
 
 **Online vs offline no mesmo PC** (`tools/comparar_modos.py`, pares A1/B1 a A4/B4). O offline analisou o vídeo ao seu ritmo. Na janela comum, o online processou **41,1–42,6 %** das imagens do vídeo em GPU (900–940 s) e **5,3–6,0 %** em CPU (900–910 s). Nas imagens comuns em GPU, o número de linhas coincidiu em 100 % e o de objetos em pelo menos 99,2 %. Em A2/B2, os estados coincidiram em 99,6–99,9 % na mudança de faixa, 90,1–91,6 % na saída de faixa e 95,5 % na colisão. Nesse par observaram-se 18 inícios de alerta de colisão em offline e 11 em online. Os episódios podem fundir-se ou fragmentar-se entre modos. Nas subamostras CPU, a concordância dos estados de colisão foi de 81,8–85,7 %.
 
-**Funcionamento ao longo do tempo** (`tools/figura_bag.py`, 3.13): os avisos em cada imagem do pedaço da demonstração (900–940 s, trechos 13 e 14, estrada com ultrapassagens).
+### Demonstração
+
+O intervalo 900–940 s abrange parte dos trechos 13 e 14 da sessão de 27/11, em estrada com ultrapassagens. No registo offline correspondem aos trechos 1 e 2. Para reproduzir o intervalo no Docker, consulte [3.11](#311-reproduzir-um-bag-no-docker-sem-câmaras). Para abrir o Resumo e o Percurso, consulte [4.10](#410-janela-de-resultados-gui_resultadospy).
 
 ![Avisos ao longo do tempo](docs/img/avisos_900_940_offline.png)
 
@@ -198,12 +202,6 @@ Em A5 chegaram menos imagens ao nó (19,73 / 21,61 img/s, contra 28,40 / 28,82 e
 ### Limitações
 
 Chão plano, modelos treinados com câmaras viradas para a frente, posições aproximadas (a câmara não mede distâncias nem velocidades), tempo até contacto lento em CPU e o planeador A\* sem informação à frente do carro (5.4.3, 5.4.9). Como cada aviso fica melhor com os outros sensores do carro: 5.4.10.
-
----
-
-Sistema ROS 2 Jazzy (em Docker) para recolher e analisar o vídeo das câmaras Orbbec Astra **5** e **8**. Em cada imagem corrige-se a distorção da lente e três modelos ONNX (`onnxruntime`, sem `ultralytics` nem PyTorch) detetam **objetos** (YOLOv8n), **linhas da estrada** (CLRNet) e **área circulável** (YOLOP). Daí saem a **grelha local** para o planeador A\* comum e três **avisos** (5.4). Dois modos, com o mesmo código de deteção e o mesmo ecrã, ligados pelo bag `.mcap` gravado no veículo:
-* **Online** (secção 3, Docker em Linux): aquisição e processamento ao vivo; grava o vídeo (JPEG) e as deteções nos **trechos** marcados durante a viagem. Também **reproduz um bag sem câmaras**.
-* **Offline** (secção 4, `venv` em qualquer sistema): processa **todas** as imagens de um bag, regista as deteções, reproduz e exporta vídeos e mostra os resultados numa janela (resumo e percurso no mapa).
 
 ## Índice
 
@@ -281,45 +279,23 @@ O online é o que os outros grupos vão usar:
 * **grava tudo no mesmo bag e com o mesmo relógio**, só nos trechos; outros sensores (por exemplo, o GPS) entram como mais um tópico.
 
 ### 1.4 Ficheiros do repositório
-Segue a estrutura do modelo `va-projeto-g00`: um workspace ROS 2 em `src/` (o pacote comum `va_planeamento` e o do grupo, `va_g05`), construído no Docker com `colcon`. O offline e as ferramentas usam o código de `src/va_g05`, sem ROS.
-```
-README.md   Dockerfile   compose.yaml   compose.gpu.yaml   compose.windows.yaml   .env   requirements.txt
-.github/workflows/ci.yml      CI: constrói a imagem e corre os testes a cada push (1.7)
-.devcontainer/                VS Code dentro da imagem (opcional)
-src/va_planeamento/           planeador A* comum (5.4.6)
-src/va_manobras/              estrada (Frenet), ocupação da faixa, manobra de exemplo e simulador 2D da aula 11, sem alterações (3.16)
-src/va_g05/                   pacote ROS 2 do G5 (package.xml, setup.py)
-    va_g05/                   o código: nós do online e biblioteca comum aos dois modos
-    config/                   calibração das câmaras, montagem no carro, parâmetros do planeador, RViz
-    modelos/                  objetos.onnx, linhas.onnx + linhas.json, estrada.onnx (secção 5)
-    test/                     testes (pytest): avisos e grelha com cenas sintéticas, modelos ONNX
-scripts/                      online.sh (arranque do online), trecho.sh, alternar_camara.sh
-offline/                      processar_bag.py, reproduzir_registo.py, juntar_registos.py, gui_resultados.py, ...
-tools/                        calibrar_astra.py, figura_bag.py, comparar_modos.py, exportar_linhas.py, figura_manobra.py, rota_de_bag.py
-docs/                         layout.json (Lichtblick / Foxglove), img/ (figuras do README), referencia/ (marcação e métricas, 4.11; fora do git)
-data/                         bags e gravações (não vão para o git)
-```
 
-| Ficheiro | Para quê |
+O workspace segue o modelo `va-projeto-g00` e é construído com `colcon`. O offline e as ferramentas usam a biblioteca comum do G5 em Python.
+
+| Caminho | Conteúdo |
 |---|---|
-| `Dockerfile`, `compose.yaml`, `.env`, `compose.gpu.yaml`, `compose.windows.yaml` | imagem e serviços do online, GPU NVIDIA, Windows / macOS (3.2) |
-| `scripts/online.sh`, `trecho.sh`, `alternar_camara.sh` | arranque do online; trechos e câmara da direita sem janela (3.6, 3.7) |
-| `src/va_g05/va_g05/processar_tempo_real.py`, `visualizador.py`, `reprodutor.py` | nós `percecao`, `visualizador` e `reprodutor` (3.2, 3.11) |
-| `gravacao_online.py`, `relogio.py`, `resumo_online.py` | gravação dos trechos (3.9), hora do PC face ao NTP (3.12), resumo no fim (3.8) |
-| `objetos.py`, `linhas.py`, `estrada.py`, `gpu.py` | os três modelos; GPU ou CPU (secção 5, 4.5) |
-| `geometria.py`, `grelha_local.py`, `decisao.py` | imagem ↔ chão e TF, grelha local, decisão local (5.4) |
-| `aviso_faixa.py`, `tipo_linha.py`, `aviso_saida_faixa.py`, `aviso_colisao.py`, `seguimento.py` | os três avisos, o tipo da linha, seguimento e tempo até contacto (5.4.3 a 5.4.5) |
-| `outros_sensores.py`, `estrada_local.py`, `grelha_scan.py` | parte 2: os tópicos de outros sensores e a estrada em coordenadas de Frenet (3.15, 5.4.3); a grelha a partir do `/scan`, só no simulador (3.16) |
-| `src/va_manobras/` | pacote comum da aula 11 (sem alterações): estrada e Frenet, `faixa_livre`, `seguir`, `objetivo_estrada`, simulador 2D, testes (3.16) |
-| `painel.py`, `visual.py`, `leitura_bag.py`, `registo.py`, `resumo_avisos.py`, `gui_comum.py`, `caminhos.py` | desenho do ecrã; leitura dos bags e correção; formato e estatísticas; resumo dos avisos; cartões do resumo; caminhos no Docker e fora dele |
-| `src/va_g05/config/` | `camera_astra_<N>.yaml` (2), `montagem_camaras.yaml` (5.4.2), `params.yaml` (5.4.6), `g05.rviz` (3.13) |
-| `src/va_g05/test/` | testes (1.7) |
-| `offline/processar_bag.py`, `reproduzir_registo.py` + `reproducao.py`, `juntar_registos.py`, `gui_resultados.py`, `teclado.py` | processar (4.4), rever e exportar (4.8), juntar (4.9), janela de resultados (4.10), teclas sem janela |
-| `offline/anotar_referencia.py`, `metricas_referencia.py`, `referencia.py` | referência marcada à mão e métricas (4.11) |
-| `tools/calibrar_astra.py`, `figura_bag.py`, `comparar_modos.py`, `exportar_linhas.py` | calibração (2), figuras e comparação de modos (3.13), exportar o CLRNet (5.1.4) |
-| `tools/figura_manobra.py`, `tools/rota_de_bag.py` | aula 11: figuras e métricas da manobra; rota (CSV) a partir do `/odom` ou do `/fix` de um bag (3.16) |
+| `Dockerfile`, `compose*.yaml`, `.env` | Imagem, serviços e configuração do online (3.2–3.3) |
+| `src/va_g05/` | Nós ROS 2, biblioteca comum, modelos, calibração, montagem, layout RViz e testes |
+| `src/va_planeamento/` | Planeador A* comum (5.4.6) |
+| `src/va_manobras/` | Pacote comum do simulador e das manobras (3.16) |
+| `scripts/` | Arranque do online, controlo de trechos e câmara direita |
+| `offline/` | Processamento e revisão dos bags, exportação, GUI, referência manual e métricas |
+| `tools/figura_manobra.py` e `tools/rota_de_bag.py` | Métricas da manobra e exportação de rota (3.16) |
+| `tools/` | Calibração, geração de figuras e vídeos, comparação de modos e exportação do CLRNet |
+| `docs/` e `data/` | Figuras e layout partilhados em `docs/`. Os bags, ensaios e anotações ficam locais (6.3) |
+| `.github/workflows/ci.yml` | Construção e testes no GitHub Actions (1.7) |
 
-**Caminhos** (`caminhos.py`): os scripts encontram a configuração e os modelos pela sua própria pasta e correm de qualquer pasta do terminal. No Docker: `/ws/src/va_g05` e os dados em `/data`; fora dele: `src/va_g05/config`, `src/va_g05/modelos` e `data/`.
+**Caminhos** (`caminhos.py`). Os scripts encontram a configuração e os modelos a partir da sua localização. No Docker, o código fica em `/ws/src/va_g05` e os dados em `/data`. Fora do Docker, ficam em `src/va_g05/` e `data/`.
 
 ### 1.5 Pré-requisitos
 * **Online:** Linux (Ubuntu 24.04) com Docker e Docker Compose (1.6); GPU opcional: placa NVIDIA e NVIDIA Container Toolkit (3.3).
@@ -337,7 +313,7 @@ data/                         bags e gravações (não vão para o git)
    cd aquisi-o_astra_orbec
    ```
    Para atualizar: `git pull` e `docker compose build`. Os modelos vêm com o repositório.
-5. **Imagem:** `docker compose build` (3.6). **GPU:** 3.3. **Hora certa:** `python3 src/va_g05/va_g05/relogio.py` deve dizer `sincronizado` (3.12).
+5. **Imagem:** `docker compose build` (3.6). Para CUDA, consulte 3.3. Verifique o desvio NTP com `python3 src/va_g05/va_g05/relogio.py` (3.12).
 
 **Disco externo:** conte com **0,3 a 0,6 GB por minuto de trecho**. Indique a pasta no `.env` (`DADOS=/media/<utilizador>/<disco>/g05`, montada em `/data`), não um *symlink* em `data/`. Use um disco USB 3 (ext4, ou exFAT se também for lido no Windows), numa porta do lado oposto às câmaras.
 
@@ -349,6 +325,7 @@ docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src
 * `src/va_planeamento/test`: o planeador comum;
 * `src/va_g05/test/test_avisos.py`: o contrato da grelha (`int8`, só −1 / 0 / 100, as dimensões do `montagem_camaras.yaml`) e os três avisos em **cenas sintéticas** (linhas e veículos postos no chão e projetados nas câmaras com a calibração e a montagem): faixa ao lado ocupada, a aproximar-se ou já ao lado, deriva para a linha, berma, colisão por trás, tipo de linha tracejada / contínua, corte do topo do CLRNet;
 * `src/va_g05/test/test_modelos.py`: os três modelos ONNX correm com o `onnxruntime` da imagem;
+* `src/va_g05/test/test_gravacao.py`: gravação MCAP, carimbos da sessão de origem, grelha e avisos;
 * `src/va_g05/test/test_relogio.py`: a medição da hora (3.12) com servidores NTP falsos;
 * `src/va_g05/test/test_estrada.py` (parte 2): os avisos numa curva, com e sem a estrada (Frenet), a saída de faixa pela estrada e o GNSS gravado e lido de um bag;
 * `src/va_manobras/test`: o pacote comum da aula 11.
@@ -357,28 +334,14 @@ No `venv`: `pip install pytest` e `python -m pytest -q src/va_g05/test`. Os test
 
 ### 1.8 Branches e fluxo de trabalho
 
-| Branch | Para quê | Vai para o `main`? |
-|---|---|---|
-| `main` | a versão do projeto: a que o CI verifica e a que os docentes e os outros grupos usam | — |
-| uma por tarefa (ex.: `metricas`) | desenvolvimento a partir do `main`; apaga-se no fim | sim, com `git merge` (depois de o CI passar) |
-| `Main-2` | a parte 2: o `main` com a integração da aula 11 e os outros sensores | ainda não; recebe o `main` (`git merge main`) |
-| `Extra-Line-Comparison` | a comparação CLRNet vs UFLDv2 (`comparacao_linhas/`, `COMPARACAO_LINHAS.md`) | **não**; recebe o `main` para ficar atualizada |
+| Ramo | Utilização |
+|---|---|
+| `main` | Versão de referência da parte 1 |
+| ramo de tarefa (ex.: `resultados`) | Validação local e CI antes de integrar |
+| `Main-2` | Integração da parte 2 e atualizações comuns |
+| `Extra-Line-Comparison` | Comparação CLRNet vs UFLDv2 a partir da `main` |
 
-```
- editar (na pasta certa, abaixo) ─▶ testar ─▶ commit + push da branch ─▶ CI no GitHub (Actions) ─▶ merge no main
-                                      │                                      │
-            offline: venv (secção 4)  │            docker compose build + pytest (1.7): tem de ficar verde
-            online: docker compose build + scripts/online.sh --bag <bag> (3.11)
-```
-```bash
-git switch main && git pull
-git switch -c <tarefa>                                      # branch nova, a partir do main
-# ... alterações, testes ...
-git add -A && git commit -m "o que mudou" && git push -u origin <tarefa>   # o CI corre sozinho
-git switch main && git merge --ff-only <tarefa> && git push
-git branch -d <tarefa> && git push origin --delete <tarefa>                 # apagar a branch da tarefa
-git switch Extra-Line-Comparison && git merge main && git push && git switch main   # manter a comparação atualizada
-```
+Trabalhe num ramo a partir da `main` e teste localmente. Para receber alterações em bundle, verifique-o com `git bundle verify <ficheiro>` e importe os ramos com `git fetch <ficheiro> <ramo>:<ramo>` antes de os testar. Publique o ramo da tarefa e confirme o CI em **Actions**. Integre então na `main` com `git merge --ff-only <ramo>`. Se o bundle já incluir as atualizações dos ramos derivados, publique-os juntamente com a `main`.
 
 | Alteração | Pasta | Depois |
 |---|---|---|
@@ -679,7 +642,7 @@ O `header.stamp` de cada imagem vem do relógio do PC: um relógio errado desali
   ```bash
   python tools/figura_bag.py data/g05_camaras_<data_hora>                                # figuras em docs/img/
   python tools/figura_bag.py data/g05_camaras_<data_hora> --gif docs/img/demo.gif         # e um GIF
-python tools/figura_bag.py data/g05_camaras_<data_hora> --mp4 docs/img/demo.mp4         # e um vídeo MP4 (apresentação)
+  python tools/figura_bag.py data/g05_camaras_<data_hora> --mp4 docs/img/demo.mp4         # e um vídeo MP4 (apresentação)
   ```
   Gera `<bag>_avisos.png` (o estado de cada aviso ao longo do tempo), `<bag>_frequencia.png` (imagens por segundo, tempo e latência de cada imagem), `<bag>_instantes.png` (o ecrã nos instantes mais graves) e o ecrã animado: com `--gif`, um GIF leve (4 imagens/s, 960 px); com `--mp4`, um vídeo H.264 fluido (30 imagens/s), ao ritmo real e em tamanho real, que abre no PowerPoint (os intervalos entre trechos são saltados); no terminal, tabelas Markdown (mensagens por segundo, tempos, % em cada estado). Lê também uma **reprodução gravada** (3.11) ou um **ensaio do offline** (4.7, com as imagens do bag original; `--video <bag>` para o indicar):
   ```bash
@@ -690,7 +653,7 @@ python tools/figura_bag.py data/g05_camaras_<data_hora> --mp4 docs/img/demo.mp4 
   ```bash
   python tools/comparar_modos.py data/g05_reproducao_<bag>_<data_hora> data/offline/<bag>/<ensaio> --saida docs/img
   ```
-  Compara, por câmara, a frequência e a fração de imagens processadas no online, os tempos e a latência; nas imagens comuns, se as deteções e os avisos coincidem; e, para cada alerta do offline, o atraso no online ou se falta. Grava `comparacao_modos.md` / `.json` e `comparacao_modos_avisos.png`.
+  Compara a frequência, a latência e os resultados nas imagens comuns. Para cada início de alerta offline procura um início online entre 1 s antes e 3 s depois. O mesmo início online pode corresponder a vários inícios offline. Grava `comparacao_modos.md`, `.json` e `comparacao_modos_avisos.png`.
 
 ### 3.14 Problemas comuns
 
@@ -951,6 +914,7 @@ python offline/juntar_registos.py data/offline/<viagem>/camara5_<data_hora> data
 python offline/juntar_registos.py <registo da 5> <registo da 8> --pasta-registo outra_pasta   # criar noutra pasta
 ```
 Cria `data/offline/<viagem>/camaras5e8_juntado_<data_hora>/`. Os trechos são a **união** (os sobrepostos passam a um só, com os intervalos de cada câmara); onde só uma câmara foi registada, a outra aparece escura.
+O registo juntado contém as deteções das duas câmaras. Para demonstrar a grelha e os avisos calculados em conjunto, use um ensaio processado com ambas as câmaras.
 
 ### 4.10 Janela de resultados (`gui_resultados.py`)
 ```bash
@@ -963,7 +927,7 @@ Num registo de duas câmaras escolhe-se **Ambas**, **Câmara 5** ou **Câmara 8*
 #### 4.10.1 Tab Resumo
 O mesmo resumo do fim do online (3.8), com filtro por trecho e câmara:
 * **Vídeo e registo:** bag e origem, câmaras, duração, correção, trechos.
-* **Modelos:** limiar, dispositivo (GPU ou CPU) e tempo médio de cada um, classes do YOLO, velocidade do processamento.
+* **Modelos:** limiares, dispositivo (GPU ou CPU), tempos médios e classes do YOLO. A frequência de processamento e o ritmo efetivo, que inclui a janela, aparecem separadamente quando o registo contém ambas as medições.
 * **Linhas e área circulável:** linhas por imagem, % sem linhas, área circulável média, mínima e máxima.
 * **Deteções por categoria (YOLO):** deteções, média e máximo por imagem, % de imagens e confiança média (contadas imagem a imagem).
 * **Veículos por imagem** (com **Ambas**, por instante): média, máximo e % em cada gama de cores do mapa.
