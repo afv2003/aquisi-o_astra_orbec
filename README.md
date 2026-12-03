@@ -148,7 +148,7 @@ Em A5 chegaram menos imagens ao nó (19,73 / 21,61 img/s, contra 28,40 / 28,82 e
 
 ### Demonstração
 
-O intervalo 900–940 s abrange parte dos trechos 13 e 14 da sessão de 27/11, em estrada com ultrapassagens. No registo offline correspondem aos trechos 1 e 2. Para reproduzir o intervalo no Docker, consulte [3.11](#311-reproduzir-um-bag-no-docker-sem-câmaras). Para abrir o Resumo e o Percurso, consulte [4.10](#410-janela-de-resultados-gui_resultadospy).
+O intervalo 900–940 s abrange parte dos trechos 13 e 14 da sessão de 27/11, em estrada com ultrapassagens. No registo offline correspondem aos trechos 1 e 2. Para reproduzir o intervalo no Docker, consulte [3.11](#311-reproduzir-um-bag-no-docker-sem-câmaras). Para ver a grelha e o caminho A\* no Lichtblick, consulte [3.13.1](#3131-grelha-e-caminho-no-lichtblick). Para abrir o Resumo e o Percurso, consulte [4.10](#410-janela-de-resultados-gui_resultadospy).
 
 ![Avisos ao longo do tempo](docs/img/avisos_900_940_offline.png)
 
@@ -608,6 +608,17 @@ O `header.stamp` de cada imagem vem do relógio do PC: um relógio errado desali
   python tools/comparar_modos.py data/g05_reproducao_<bag>_<data_hora> data/offline/<bag>/<ensaio> --saida docs/img
   ```
   Compara a frequência, a latência e os resultados nas imagens comuns. Para cada início de alerta offline procura um início online entre 1 s antes e 3 s depois. O mesmo início online pode corresponder a vários inícios offline. Grava `comparacao_modos.md`, `.json` e `comparacao_modos_avisos.png`.
+
+#### 3.13.1 Grelha e caminho no Lichtblick
+
+Para rever a demonstração de 900–940 s, use o MCAP **gravado durante a reprodução no Docker**. No ensaio A2, o ficheiro é `g05_reproducao_g05_camaras_20261127_122142_0_20261202_222711_0.mcap`, no arquivo de medições do Alexandre. O ficheiro abre diretamente no Lichtblick, com as imagens e as saídas do planeador já gravadas.
+
+1. Em **Layouts → Import from file…**, importe [`docs/layout.json`](docs/layout.json). Abra o MCAP como ficheiro local (`Ctrl+O` no Windows).
+2. Na barra de reprodução, avance para cerca de **12:36:46 WET** (trecho 13) ou **12:37:13 WET** (trecho 14) e carregue em **Espaço**. Na sessão de 27/11, os dois trechos aparecem perto do fim da barra, separados por um intervalo sem vídeo.
+3. No painel **3D**, a grelha (`/g05/grelha_local`) e o caminho A\* (`/g05/caminho_local`) são vistos de cima. Se desaparecerem depois de avançar na barra, ative **Transforms → Settings → Preload** na roda dentada do painel para carregar os referenciais de `/tf_static`.
+4. Para a figura, pause às **12:37:14.985 WET** (930,5 s da sessão, trecho 14), alargue o painel 3D e oculte a malha azul em **Layers** (`g05-grelha-5m`). Mantenha visíveis as duas imagens e a grelha de ocupação, com o caminho roxo inteiro.
+
+Na grelha do Lichtblick, branco indica células livres, preto indica células ocupadas e cinzento indica células desconhecidas. A frente do carro fica à esquerda nesta vista. O A\* pode traçar caminho na zona cinzenta porque está configurado para aceitar células desconhecidas (5.4.6).
 
 ### 3.14 Problemas comuns
 
