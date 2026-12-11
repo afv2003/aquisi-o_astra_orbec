@@ -2,7 +2,7 @@
 
 **G5 · Projeto 3 · Câmaras laterais.** Duas Orbbec Astra no tejadilho do ATLASCAR2, viradas para trás, detetam objetos, linhas e área circulável. A perceção produz uma grelha local e três avisos: mudança de faixa, saída de faixa e colisão.
 
-> **Ramo `Main-2` (parte 2).** O `main` (parte 1) com a integração da aula 11 e a preparação para os outros sensores do carro: o pacote comum `va_manobras` e os perfis `manobra` e `planeamento` (3.16); a gravação, a reprodução e o uso do GNSS, da odometria, do TF e da estrada (`/estrada/centro`) de outros grupos (3.15); os avisos em coordenadas de Frenet quando há estrada (5.4.3 a 5.4.5); o GNSS no mapa do offline (4.10.2); e o plano da parte 2. Sem esses tópicos, tudo funciona como no `main`. Recebe o `main` com `git merge main`.
+> **Ramo `integracao-lidar-traseiro` (parte 2 — fusão G05 + G01 + G07).** Baseado na `Main-2` (aula 11 + `va_manobras`), integra o **LiDAR 3D frontal do G01** ([G01_LiDAR_3D_Frontal](https://github.com/VA-2026-2027/G01_LiDAR_3D_Frontal)) e o **GNSS/ESKF 3D, Odometria, CAN e Rota do G07** ([G7-GNSS-e-Odometry](https://github.com/VA-2026-2027/G7-GNSS-e-Odometry), branch `prod`) com as câmaras laterais do **G05**. Permite decidir **ultrapassagens** (`/g05/aviso_ultrapassagem`), preencher a metade frontal da grelha (`/g05/grelha_local`, `x` até +20 m para o A\*), adaptar avisos à velocidade/direção real e gravar os 3 sensores sincronizados num único portátil Linux (com imagens leves partilhadas e dados em disco externo). Sem G01/G07 ativos, tudo funciona como na parte 1. Ver secção [3.15](#315-integração-multi-sensor-parte-2-g05--g01-lidar-frontal--g07-gnsseskfcanrota).
 
 [Como correr](#como-correr) · [Resultados](#resultados) · [Demonstração](#demonstração) · [Guia completo](#índice)
 
@@ -58,22 +58,31 @@ O bag reproduz-se com o perfil `reproduzir` (`bash scripts/online.sh --bag <bag.
 
 | | |
 |---|---|
-| **Subscreve** | `/camara5/image_raw` e `/camara8/image_raw`, com a calibração (`src/va_g05/config/camera_astra_<N>.yaml`) e a posição das câmaras no carro (`montagem_camaras.yaml`, também em `/tf_static`) |
-| **Ocupado (100)** | o chão visto que **não** é área circulável (YOLOP: passeio, berma, obstáculos) e a "pegada" de cada veículo ou peão do YOLO (o meio da base da caixa projetado no chão plano, com as dimensões típicas da classe, alinhado com a estrada) |
-| **Livre (0)** | o chão visto que o YOLOP marca como área circulável, e o contorno do próprio carro |
-| **Desconhecido (−1)** | fora do campo de visão, acima do horizonte, a mais de 25 m ou a menos de 2,5 m da câmara, atrás de um veículo, e a parte de uma câmara desligada ou sem imagem há mais de 1 s |
-| **Nó** | `percecao` (`processar_tempo_real.py`, com `decisao.py` e `grelha_local.py`; o mesmo código no offline) |
-| **Publica também** | os três avisos (5.4.3 a 5.4.5), `/tf_static`, as deteções de cada câmara e o painel; `header.stamp` da grelha = instante da imagem |
+| **Subscreve** | `/camara5/image_raw` e `/camara8/image_raw`, com a calibração (`src/va_g05/config/camera_astra_<N>.yaml`) e a posição das câmaras no carro (`montagem_camaras.yaml`, também em `/tf_static`); na parte 2, também `/g01/estrada`, `/g01/obstaculos` e `/g01/caixas_obstaculos` (LiDAR 3D frontal G01, mesmo `base_link`) |
+| **Ocupado (100)** | o chão visto pelas câmaras que **não** é área circulável (YOLOP: passeio, berma, obstáculos), a "pegada" de cada veículo ou peão do YOLO e os obstáculos/caixas confirmadas à frente do G01 (`x` até +20 m) |
+| **Livre (0)** | o chão visto que o YOLOP marca como área circulável, a estrada frontal do G01 (`/g01/estrada`) e o contorno do próprio carro |
+| **Desconhecido (−1)** | fora do campo de visão de ambos os sensores, acima do horizonte, atrás de um veículo, e camadas sem dados recentes (`validade_s`) |
+| **Nó** | `percecao` (`processar_tempo_real.py`, com `decisao.py`, `grelha_local.py`, `lidar_frontal.py` e `estado_veiculo.py`; o mesmo código no offline) |
+| **Publica também** | `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao`, `/g05/aviso_ultrapassagem`, `/g05/objetivo` (se houver `/g07/objetivo`), `/tf_static`, deteções de cada câmara e painel; `header.stamp` da grelha = instante da imagem |
 
 ### Como correr
 
 ```bash
-docker compose build                                    # a imagem (uma vez; ONNX_PKG no .env para a GPU, 3.3)
+# Construção (uma vez; ver 3.15.2 para montar também as imagens leves do G01 e G07)
+docker compose build                                    # imagem do G05 (ONNX_PKG no .env para GPU, 3.3)
+
+# Só G05 (parte 1, ou quando G01/G07 correm noutros PCs na mesma rede ROS_DOMAIN_ID=42)
 bash scripts/online.sh 5 8                              # ao vivo: câmaras + perceção + planeador + janela (3.6)
-bash scripts/online.sh --bag data/<sessão>/<bag>.mcap   # reprodução de um bag, sem câmaras (3.11)
+
+# Os 3 grupos juntos no mesmo portátil Linux (G05 + G01 LiDAR frontal + G07 GNSS/ESKF/CAN; ver 3.15.3)
+bash scripts/online.sh 5 8 --lidar-frontal --lidar-driver --gnss-odom                                      # tempo real + janela
+bash scripts/online.sh 5 8 -i --sem-processamento --registar-tudo --lidar-frontal --lidar-driver --gnss-odom  # só gravação leve
+
+# Reprodução, offline, testes e simulação
+bash scripts/online.sh --bag data/<sessão>/<bag>.mcap                      # reprodução de um bag, sem sensores (3.11)
+python offline/processar_bag.py data/<sessão>/<bag>.mcap                   # offline, no venv (lê também G01 e G07; secção 4)
 docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src   # testes (1.7; o mesmo do CI)
-python offline/processar_bag.py data/<sessão>/<bag>.mcap                   # offline, no venv (secção 4)
-docker compose --profile manobra --profile foxglove up                    # aula 11: estrada + faixa + manobra simuladas (3.16)
+docker compose --profile manobra --profile foxglove up                     # aula 11: estrada + faixa + manobra simuladas (3.16)
 ```
 
 ### Dados
@@ -284,8 +293,8 @@ O workspace segue o modelo `va-projeto-g00` e é construído com `colcon`. O off
 
 | Caminho | Conteúdo |
 |---|---|
-| `Dockerfile`, `compose*.yaml`, `.env` | Imagem, serviços e configuração do online (3.2–3.3) |
-| `src/va_g05/` | Nós ROS 2, biblioteca comum, modelos, calibração, montagem, layout RViz e testes |
+| `Dockerfile`, `compose*.yaml`, `docker/`, `.env` | Imagem do G05, overlays leves do G01 (`compose.lidar_frontal.yaml`, `docker/Dockerfile.g01-leve`) e G07 (`compose.gnss_odom.yaml`, `docker/Dockerfile.g07-leve`), serviços e configuração (3.2–3.3, 3.15) |
+| `src/va_g05/` | Nós ROS 2, biblioteca comum (incluindo `lidar_frontal.py`, `estado_veiculo.py`, `aviso_ultrapassagem.py`), modelos, calibração, montagem, layout RViz e testes |
 | `src/va_planeamento/` | Planeador A* comum (5.4.6) |
 | `src/va_manobras/` | Pacote comum do simulador e das manobras (3.16) |
 | `scripts/` | Arranque do online, controlo de trechos e câmara direita |
@@ -505,7 +514,7 @@ Linhas  (CLRNet):  GPU (CUDA)
 Estrada (YOLOP):   GPU (CUDA)
 Câmara 5: correção da distorção com /ws/src/va_g05/config/camera_astra_5.yaml
 Câmara 8: correção da distorção com /ws/src/va_g05/config/camera_astra_8.yaml
-Grelha local: /g05/grelha_local (nav_msgs/OccupancyGrid, base_link, 0.2 m, x -30 a 10 m, y -10 a 10 m)
+Grelha local: /g05/grelha_local (nav_msgs/OccupancyGrid, base_link, 0.2 m, x -30 a 20 m, y -10 a 10 m)
 Relógio do PC: sincronizado (desvio de +4 ms face a pool.ntp.org)
 TF estático: base_link -> camara5_link, camara5_link -> camara5, base_link -> camara8_link, camara8_link -> camara8
 ```
@@ -542,11 +551,11 @@ O bag só existe se houver um trecho com imagens e começa no arranque: os tempo
 |---|---|
 | `/camara<N>/image_raw/compressed` | o vídeo original em JPEG (qualidade 95), **só nos trechos** e com a câmara ligada; o JPEG do driver, sem recodificar |
 | `/camara<N>/processamento/dados_deteccoes` | uma mensagem JSON por imagem processada |
-| `/g05/grelha_local`, `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao` | grelha e avisos (5.4), um por imagem processada |
-| `/g05/estado`, `/g05/caminho_local`, `/g05/zona_proibida` | saídas do planeador A\* (5.4.6) |
+| `/g05/grelha_local`, `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao`, `/g05/aviso_ultrapassagem` | grelha e avisos (5.4, 3.15), um por imagem processada |
+| `/g05/estado`, `/g05/caminho_local`, `/g05/zona_proibida`, `/g05/objetivo` | saídas do planeador A\* (5.4.6) e objetivo encaminhado do G07 (se existir) |
 | `/tf_static` | posição das câmaras no carro, uma vez no início |
 | `/processamento/estado_camaras`, `/processamento/trechos` | câmaras ligadas (tecla **D**); início e fim de cada trecho e da sessão (com o relógio do PC, 3.12) |
-| `/fix`, `/odom`, `/tf`, `/estrada/centro` | parte 2: os outros sensores do carro (3.15), tal como chegam, só nos trechos e só se existirem na rede |
+| `/fix`, `/odom`, `/tf`, `/estrada/centro`, `/g01/*`, `/localizacao/eskf3d*`, `/novatel/oem7/*`, `/can/steering_angle`, `/g07/*` | parte 2: os outros sensores do carro (G01, G07 e restantes grupos, 3.15), tal como chegam, só nos trechos e só se existirem na rede |
 
 * **Espaço:** **0,3 a 0,6 GB por minuto de trecho** com as duas câmaras (sem compressão seria ~1 GB por minuto por câmara). Se o disco não acompanhar ou encher, a gravação avisa e a deteção continua.
 * **Mensagem de deteções** (os campos do registo offline, 4.7):
@@ -717,21 +726,129 @@ docker compose -f compose.windows.yaml -f compose.gpu.yaml --profile reproduzir 
 
 `CUDA_MEMORIA_REDUZIDA=1` usa uma pesquisa mais leve dos algoritmos cuDNN e menos memória temporária (também ao vivo: `CUDA_MEMORIA_REDUZIDA=1 bash scripts/online.sh 5 8 -i`). Se for estável, passe à velocidade normal e às duas câmaras, comparando `deteccoes_por_segundo` no `resumo_online.json`. Se o PC continuar a bloquear, veja os registos do sistema nessa hora: `journalctl -k -b -1` (procure `NVRM`, `Xid`, `oom`, `thermal`) no Ubuntu; `perfmon /rel` e o log **Sistema** no Windows. Referências: [ONNX Runtime CUDA](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) · [Docker Desktop GPU](https://docs.docker.com/desktop/features/gpu/) · [NVIDIA Xid](https://docs.nvidia.com/deploy/xid-errors/latest/index.html).
 
-### 3.15 Outros sensores do carro (parte 2): GNSS, odometria, TF e estrada
-Na parte 2, os outros grupos publicam na mesma rede (mesmo `ROS_DOMAIN_ID` e relógio, 3.12). Sem nada a configurar, a `percecao` subscreve, se existirem:
+### 3.15 Integração multi-sensor (parte 2): G05 + G01 (LiDAR frontal) + G07 (GNSS/ESKF/CAN/Rota)
 
-| Tópico | Tipo | O que o G5 faz com ele |
+Na parte 2, o G05 pode correr sozinho, receber os outros grupos pela rede (`ROS_DOMAIN_ID=42` e relógio sincronizado por NTP, 3.12), ou **arrancar os 3 grupos juntos no mesmo portátil Linux** usando os overlays Docker leves deste repositório. Sem o G01 ou o G07 ativos, o G05 funciona normalmente como na parte 1.
+
+#### 3.15.1 Como os 3 grupos interagem
+
+```mermaid
+flowchart LR
+    subgraph G05_S["G05 · Câmaras laterais (traseira/lados)"]
+        CAM["Astra 5 e 8 (USB)<br/>/camara5,8/image_raw"]
+    end
+    subgraph G01_S["G01 · LiDAR 3D frontal (frente)"]
+        VEL["Velodyne VLP-16 (Ethernet)<br/>/g01/estrada, /g01/obstaculos,<br/>/g01/caixas_obstaculos, /g01/limites_estrada"]
+    end
+    subgraph G07_S["G07 · GNSS/ESKF 3D + CAN + Encoder"]
+        NAV["NovAtel + USB2CAN + Arduino<br/>/localizacao/eskf3d, /localizacao/eskf3d/odom,<br/>/can/steering_angle, /g07/objetivo"]
+    end
+
+    CAM --> PROC["percecao (G05)<br/>fusão, grelha [-30..+20 m],<br/>avisos + gravação MCAP"]
+    VEL --> PROC
+    NAV --> PROC
+
+    PROC --> GR["/g05/grelha_local + /g05/objetivo"] --> ASTAR["planeador A* (local_astar)"]
+    PROC --> AV["/g05/aviso_faixa · saida_faixa<br/>colisao · aviso_ultrapassagem"]
+    PROC --> VIS["visualizador (janela) · RViz · Foxglove"]
+    PROC --> BAG[("Disco externo (DADOS)<br/>bag MCAP único dos 3 grupos")]
+```
+
+**Papel complementar de cada grupo na decisão e nas ultrapassagens:**
+
+| Função / Decisão | Câmaras laterais (**G05**) | LiDAR 3D frontal (**G01**) | GNSS / ESKF 3D / CAN (**G07**) |
+|---|---|---|---|
+| **Faixa ao lado `LIVRE` / `SEM_FAIXA` atrás e ângulo morto** | **Principal** — máscara densa YOLOP + veículos YOLO atrás (`aviso_faixa`) | — | Adapta `ttc_mudanca_s` acima de 36 km/h |
+| **Linhas e legalidade (`PODE MUDAR` vs. linha contínua)** | **100% G05** — CLRNet + `tipo_linha.py` + `aviso_saida_faixa` | Não vê pintura | Suprime falsos alertas de saída < 11 km/h; deteta `manobra_intencional` pelo ângulo das rodas CAN |
+| **Obstáculo à frente + faixa de ultrapassagem livre à frente** | Não vê à frente | **Principal** — `/g01/caixas_obstaculos` + `/g01/obstaculos` (`x ∈ [0; 15] m`), TTC frontal e zona `frente` em `aviso_colisao` | Velocidade real (`v_abs = v_carro + vx_rel`) distingue obstáculo parado de veículo lento; regra dos 2 s |
+| **Decisão de ultrapassagem (`/g05/aviso_ultrapassagem`)** | Garante trás/ângulo morto `LIVRE` + sem linha contínua | Garante obstáculo à frente na própria faixa + faixa ao lado livre à frente | Fornece velocidade (`km/h`), direção (`°`) e estado parado/em movimento |
+| **Grelha `/g05/grelha_local` e Planeador A\*** | Preenche zona lateral/traseira (`x ∈ [-30; +2] m`) | Preenche estrada e obstáculos frontais (`x ∈ [-2; +20] m`) | Encaminha `/g07/objetivo` → `/g05/objetivo` para o A\* seguir a rota global |
+| **Mapa offline (`gui_resultados.py`)** | Registo de deteções e avisos | — | `/localizacao/eskf3d` (preferencial, funciona em túneis) → reserva `/novatel/oem7/fix` → `/fix` |
+
+**Tópicos subscritos e gravados automaticamente (nos trechos MCAP, tanto em tempo real como em `--sem-processamento`):**
+
+| Variável no `.env` | Tópicos por omissão (vazio = ativos; `nenhum` = desliga) | Tipo ROS 2 |
 |---|---|---|
-| `/estrada/centro` | `nav_msgs/Path` (no `base_link`; contrato da aula 11) | grava-o e usa-o nos **três avisos**, em coordenadas de Frenet: as faixas seguem a estrada, também nas curvas (5.4.3 a 5.4.5); só conta se for do mesmo instante que a imagem (`idade_max_estrada_s`, 1 s) |
-| `/fix` | `sensor_msgs/NavSatFix` (GNSS) | grava-o; no offline, o mapa da tab Percurso usa-o em vez dos cliques (4.10.2); `tools/rota_de_bag.py` faz dele a rota da estrada (3.16) |
-| `/odom` | `nav_msgs/Odometry` | grava-o (rota com `tools/rota_de_bag.py --topico /odom`; velocidade do carro, 5.4.10) |
-| `/tf` | `tf2_msgs/TFMessage` | grava-o (a pose do carro, `odom`/`map` → `base_link`, que o `estrada_rota` usa) |
+| `OUTROS_SENSORES` | `/estrada/centro`, `/fix`, `/odom`, `/tf` | `Path`, `NavSatFix`, `Odometry`, `TFMessage` |
+| `LIDAR_FRONTAL` | `/g01/estrada`, `/g01/obstaculos`, `/g01/caixas_obstaculos`, `/g01/limites_estrada`, `/g01/estado` | `PointCloud2`, `MarkerArray`, `String` |
+| `GNSS_ODOM` | `/localizacao/eskf3d`, `/localizacao/eskf3d/odom`, `/novatel/oem7/fix`, `/novatel/oem7/odom`, `/can/steering_angle`, `/g07/rota_local`, `/g07/objetivo` | `NavSatFix`, `Odometry`, `AckermannDriveStamped`, `Path`, `PoseStamped` |
 
-* Ficam no bag da sessão, **nos trechos**, tal como chegam (`Outro sensor a chegar: /fix (NavSatFix)` no terminal). Na reprodução (3.11) são publicados outra vez; no offline, a estrada entra nos avisos e o GNSS no mapa.
-* **Outros nomes:** `OUTROS_SENSORES` no `.env` (ou antes do `scripts/online.sh`), por exemplo `OUTROS_SENSORES="/gnss/fix=sensor_msgs/msg/NavSatFix /odom /estrada/centro"`; `nenhum` desliga.
-* Sem esses tópicos, tudo funciona como na parte 1. Com `--gravar` (3.13), o `ros2 bag record` grava-os também.
-* **LiDAR 3D frontal do G01 (`VA-2026-2027/G01_LiDAR_3D_Frontal`):** subscrito e gravado por omissão via `LIDAR_FRONTAL` (`/g01/estrada`, `/g01/obstaculos`, `/g01/caixas_obstaculos`, `/g01/limites_estrada`, `/g01/estado`), no mesmo `base_link` do G05. Enche a metade frontal da grelha (`/g05/grelha_local`, `x` até +20 m para o planeador A\*), alimenta a colisão frontal e combina com as câmaras laterais do G05 (faixa livre atrás/ângulo morto + linha contínua/tracejada) no aviso **`/g05/aviso_ultrapassagem`**. Overlay Docker leve em `compose.lidar_frontal.yaml` (`--lidar-frontal` / `--lidar-driver` no `scripts/online.sh`) — guia completo em [docs/integracao_lidar_frontal.md](docs/integracao_lidar_frontal.md).
-* **GNSS / ESKF 3D, Odometria, CAN e Rota do G07 (`VA-2026-2027/G7-GNSS-e-Odometry`, branch `prod`):** subscritos e gravados por omissão via `GNSS_ODOM` (`/localizacao/eskf3d*`, `/novatel/oem7/*`, `/can/steering_angle`, `/g07/rota_local`, `/g07/objetivo`), tanto em tempo real como em `--sem-processamento`. Fornecem velocidade real, ângulo das rodas, GNSS filtrado para o mapa offline e objetivo dinâmico para o A\*. Overlay Docker leve em `compose.gnss_odom.yaml` (`--gnss-odom` / `--gnss-rota` no `scripts/online.sh`) — guia completo em [docs/integracao_gnss_odom.md](docs/integracao_gnss_odom.md).
+* **Referenciais:** G05 e G01 partilham exatamente o mesmo `base_link` (chão ao centro do eixo traseiro; desvios `0.0` em `montagem_camaras.yaml`, secção `lidar_frontal`). As TF estáticas do G01 (`base_link → velodyne`) e do G07 (`base_link → imu_link`, `base_link → gps`) não colidem com as das câmaras do G05 (`base_link → camara<N>_link`).
+* **Filtro contra falsos positivos:** as caixas do G01 passam por seguimento temporal (`min_frames_confirmacao: 2`) e objetos de ameaça `low` (muros/sebes) ficam na grelha sem disparar falsas ultrapassagens nem colisão frontal. Todos os limiares ajustam-se em `src/va_g05/config/montagem_camaras.yaml` (`lidar_frontal`, `aviso_ultrapassagem`, `estado_veiculo`).
+
+#### 3.15.2 Diferentes maneiras de montar os Dockers (otimizado para discos ~30 GB)
+
+As imagens leves do G01 (`docker/Dockerfile.g01-leve`) e do G07 (`docker/Dockerfile.g07-leve`) **partilham a mesma imagem base `ros:jazzy-ros-base`** do G05 e **omitem `rviz2` e `foxglove-bridge` duplicados** (poupam ~3 GB no conjunto), montando o código-fonte dos repositórios externos em só leitura sem copiar código para este repositório.
+
+| Cenário de montagem | Quando usar | O que clonar e construir |
+|---|---|---|
+| **A) Só G05** | Parte 1, ou no carro quando G01 e G07 correm noutros portáteis na mesma rede (`ROS_DOMAIN_ID=42`) | Só este repositório + `docker compose build` |
+| **B) G05 + G01 no mesmo PC** | Câmaras laterais + LiDAR 3D frontal juntos | Clonar `G01_LiDAR_3D_Frontal` ao lado + construir G05 e overlay `compose.lidar_frontal.yaml` |
+| **C) G05 + G07 no mesmo PC** | Câmaras laterais + GNSS/ESKF 3D/CAN juntos | Clone leve (`sparse-checkout`, < 1 MB) do `G7-GNSS-e-Odometry` (`prod`) + construir G05 e overlay `compose.gnss_odom.yaml` |
+| **D) Os 3 grupos (G05 + G01 + G07) num único PC** | Aquisição completa num único portátil Linux no ATLASCAR2 | Clonar G01 + clone leve do G07 + construir as 3 imagens leves e limpar a cache intermédia |
+
+**Passo a passo para montar os 3 grupos num único PC Linux (poupança máxima de espaço):**
+
+```bash
+# 0. (Opcional) Libertar espaço de imagens/cache Docker antigas
+docker compose down --remove-orphans
+docker system prune -af && docker builder prune -af
+
+# 1. Configurar .env: disco externo para todas as gravações (DADOS) e motor ONNX (CPU ou GPU, 3.3)
+#    Exemplo no .env: DADOS=/media/<utilizador>/<disco_externo>/g05
+
+# 2. Clonar G01 ao lado deste repositório (sem histórico)
+git clone --depth 1 https://github.com/VA-2026-2027/G01_LiDAR_3D_Frontal.git ../G01_LiDAR_3D_Frontal
+
+# 3. Clonar G07 (branch prod) com sparse-checkout: evita ~350 MB de bags/PDFs antigos (< 1 MB em disco!)
+git clone --depth 1 --branch prod --filter=blob:none --sparse \
+    https://github.com/VA-2026-2027/G7-GNSS-e-Odometry.git ../G7-GNSS-e-Odometry
+git -C ../G7-GNSS-e-Odometry sparse-checkout set --no-cone /src /outros/docker /.env
+
+# 4. Construir as 3 imagens (partilham ros:jazzy-ros-base; só é preciso repetir se mudar código/Dockerfile)
+docker compose build
+docker compose -f compose.yaml -f compose.lidar_frontal.yaml --profile lidar_frontal build
+docker compose -f compose.yaml -f compose.gnss_odom.yaml --profile gnss_odom build
+
+# 5. Limpar cache intermédia de build e confirmar espaço livre
+docker builder prune -f
+docker system df && df -h /
+```
+
+* Se só for reproduzir bags do G01 (sem o driver Velodyne ao vivo), pode ainda poupar o pacote do driver com `G01_COM_VELODYNE=0 docker compose -f compose.yaml -f compose.lidar_frontal.yaml --profile lidar_frontal build`.
+* Se os clones estiverem noutras pastas, basta ajustar `G01_DIR` e `G07_DIR` no `.env`.
+* **Sem `scripts/online.sh` (diretamente com `docker compose`):** os mesmos overlays podem ser combinados manualmente com perfis — por exemplo, `docker compose -f compose.yaml -f compose.lidar_frontal.yaml -f compose.gnss_odom.yaml --profile sensor --profile visualizador --profile lidar_frontal --profile lidar_driver --profile gnss_odom up` (remova `--profile visualizador` para correr sem interface, ou adicione `--profile gnss_rota` para o nó de rota do G07).
+
+#### 3.15.3 Comandos para correr em todos os modos (com/sem interface × com/sem processamento)
+
+O `scripts/online.sh` combina livremente as opções dos sensores (`--lidar-frontal`, `--lidar-driver`, `--gnss-odom`, `--gnss-rota`), da interface (`-i`), do processamento (`--sem-processamento`), da gravação (`--registar-tudo`, `--percurso <nome>`, `--gravar`) e da visualização (`--rviz`, `--foxglove`):
+
+| Modo | O que corre | Comando (exemplo com os 3 grupos: G05 + G01 + G07) |
+|---|---|---|
+| **1. Tempo real + COM interface** *(visualização completa ao vivo)* | Drivers G05/G01/G07 + YOLO/CLRNet/YOLOP + G01 perceção + G07 ESKF 3D + planeador A\* + janela `visualizador` (com **Ultrapassagem** e **Veículo G07**) | `bash scripts/online.sh 5 8 --lidar-frontal --lidar-driver --gnss-odom` *(juntar `--rviz`, `--foxglove` ou `--gnss-rota` se quiser)* |
+| **2. Tempo real + SEM interface (`-i`)** *(poupa CPU/X11, mantém processamento completo)* | Igual ao modo 1, mas sem janela `visualizador`; trechos por `bash scripts/trecho.sh` e câmara direita por `bash scripts/alternar_camara.sh` noutro terminal | `bash scripts/online.sh 5 8 -i --lidar-frontal --lidar-driver --gnss-odom --registar-tudo` |
+| **3. SÓ gravação (`--sem-processamento`) + COM interface** *(sem modelos de visão, com janela para tecla R)* | Drivers G05/G01/G07 + G01 perceção + G07 ESKF 3D + gravação sincronizada em MCAP no disco externo; **sem** YOLO/CLRNet/YOLOP nem planeador | `bash scripts/online.sh 5 8 --sem-processamento --lidar-frontal --lidar-driver --gnss-odom --percurso ua_estrada` |
+| **4. SÓ gravação (`--sem-processamento`) + SEM interface (`-i`)** *(mais leve para viagens longas num só portátil)* | Drivers + G01 + G07 + gravação contínua (`--registar-tudo`) de câmaras JPEG + `/g01/*` + `/localizacao/eskf3d*` + `/novatel/oem7/*` + `/can/steering_angle` num único MCAP em `DADOS` | `bash scripts/online.sh 5 8 -i --sem-processamento --registar-tudo --lidar-frontal --lidar-driver --gnss-odom --percurso ua_estrada` |
+| **5. Só G05 local (G01/G07 noutros PCs na rede)** | Só contentores do G05; subscreve e grava automaticamente `/g01/*` e G07 se existirem na rede (`ROS_DOMAIN_ID=42`) | `bash scripts/online.sh 5 8` *(ou com `-i` / `--sem-processamento`)* |
+| **6. Só G05 + G01** *(sem G07)* | Câmaras G05 + LiDAR frontal G01 | `bash scripts/online.sh 5 8 --lidar-frontal --lidar-driver` |
+| **7. Só G05 + G07** *(sem G01)* | Câmaras G05 + GNSS/ESKF/CAN G07 | `bash scripts/online.sh 5 8 --gnss-odom` |
+| **8. Reprodução online de um bag gravado** *(sem sensores ligados)* | Reproduz câmaras + todos os tópicos G01 e G07 gravados no bag através da mesma perceção e janela (ou `-i`) | `bash scripts/online.sh --bag /media/<user>/<disco>/g05/<sessao>/<bag>.mcap` |
+| **9. Processamento offline do bag gravado** *(Windows/Linux, no `venv`)* | Processa **todas** as imagens com fusão automática dos tópicos G01 e G07 do bag; mapa **Percurso** usa `/localizacao/eskf3d` | `python offline/processar_bag.py /media/<user>/<disco>/g05/<sessao>/<bag>.mcap` |
+
+* **Sem driver Velodyne local:** se `/velodyne_points` já estiver na rede (ou a vir de um bag do G01), use apenas `--lidar-frontal` sem `--lidar-driver`.
+* **Rota global no A\*:** acrescente `--gnss-rota` (junto com `--gnss-odom`) para lançar o nó de rota do G07 (`/g07/objetivo` → `/g05/objetivo`).
+* **Controlo durante a execução:** com janela aberta use **R** (iniciar/terminar trecho), **D** (desligar/ligar câmara direita), **Espaço** (pausa em reprodução) e **Q** / **Esc** (terminar e fechar o bag limpamente). Sem janela (`-i`), use `bash scripts/trecho.sh`, `bash scripts/alternar_camara.sh` e **Ctrl + C** no terminal principal.
+
+#### 3.15.4 Checklist de ligações no carro e guias dedicados
+
+Antes de arrancar os 3 grupos juntos no ATLASCAR2, confirme:
+1. **Disco externo** montado e apontado em `DADOS` no `.env` (`df -h` para confirmar).
+2. **Câmaras Astra (G05):** ligadas por USB (`/dev/video2` e `/dev/video4`; confirmar com `ls /dev/video*` ou ajustar `DEVS_VIDEO`).
+3. **Velodyne VLP-16 frontal (G01):** Ethernet do PC com IP estático `192.168.0.100/24` (sensor em `192.168.0.203:2368`).
+4. **NovAtel + USB2CAN + Arduino encoder (G07):** ligados por USB (`ls /dev/serial/by-id/*`, `ip link show can0`); os parâmetros calibrados do CAN/NovAtel são lidos automaticamente do `.env` dentro de `G07_DIR`.
+5. **Relógio e X11:** `python3 src/va_g05/va_g05/relogio.py` (NTP sincronizado) e `xhost +local:root` (para janelas `visualizador` e RViz).
+
+Detalhes adicionais nos guias dedicados: [docs/integracao_lidar_frontal.md](docs/integracao_lidar_frontal.md) e [docs/integracao_gnss_odom.md](docs/integracao_gnss_odom.md).
 
 ### 3.16 Estrada e manobra em simulação (aula 11)
 O pacote comum `src/va_manobras` (sem alterações) traz a estrada como referência (coordenadas de Frenet), a ocupação da faixa (`faixa_livre`), uma manobra de exemplo (`seguir` o carro da frente) e um simulador 2D. Corre-se com o perfil `manobra`:
@@ -1392,7 +1509,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 
 | Comando | Opções |
 |---|---|
-| `docker compose build` (3.6) | — (de novo depois de mudar o código, a configuração ou os modelos) |
+| `docker compose build` (3.6) | imagem do G05 (de novo depois de mudar código, configuração ou modelos); overlays parte 2 (3.15.2): `docker compose -f compose.yaml -f compose.lidar_frontal.yaml --profile lidar_frontal build` (G01) e `docker compose -f compose.yaml -f compose.gnss_odom.yaml --profile gnss_odom build` (G07) |
 | `bash scripts/online.sh` (3.6) | ao vivo: `5 8`, `8 5`, `5`, `8`; `--bag <.mcap>` (3.11); `-i` / `--sem-interface`; `--rviz`, `--foxglove`, `--gravar` (3.13); `--lidar-frontal`, `--lidar-driver` (`docs/integracao_lidar_frontal.md`); `--gnss-odom`, `--gnss-rota` (`docs/integracao_gnss_odom.md`); `--sem-correcao`; ao vivo: `--percurso <nome>`, `--registar-tudo`, `--sem-processamento`; em reprodução: `--taxa X`, `--trechos "a-b,..."`, `--camara N`, `--sem-gravar`; `-h` |
 | | variáveis antes do comando: `USAR_GPU=0` (força CPU), `DEVS_VIDEO="/dev/videoA /dev/videoB"` (`/dev/video2 /dev/video4`), `IGNORAR_RELOGIO=1`, `SERVIDOR_NTP=<servidor>` (`pool.ntp.org`), `CUDA_MEMORIA_REDUZIDA=1` (3.14) |
 | `bash scripts/trecho.sh`, `bash scripts/alternar_camara.sh` (3.7) | noutro terminal, com o `online.sh` a correr: trecho; câmara da direita |
