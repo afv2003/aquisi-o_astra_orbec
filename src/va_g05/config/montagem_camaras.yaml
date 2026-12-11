@@ -209,3 +209,16 @@ aviso_ultrapassagem:
   min_celulas_obstaculo_frente: 4 # células ocupadas pelo LiDAR frontal para marcar obstáculo se não houver caixa
   exigir_linha_tracejada: false   # true = só autoriza ultrapassagem se o CLRNet confirmar linha tracejada;
                                   # false = linha contínua bloqueia sempre; linha não vista assinala aviso
+
+# Estado do veículo (parte 2, G07 - GNSS/ESKF 3D, Odometria e CAN: VA-2026-2027/G7-GNSS-e-Odometry, branch prod).
+# Usa /localizacao/eskf3d/odom (velocidade real no corpo, reserva /novatel/oem7/odom e /odom),
+# /can/steering_angle (ângulo real das rodas, + esquerda) e /localizacao/eskf3d (GNSS filtrado ESKF 3D).
+estado_veiculo:
+  ativo: true
+  validade_s: 1.0                 # s; medições mais antigas deixam de contar (volta ao modo sem G07)
+  entre_eixos_m: 2.55             # m; distância entre eixos do ATLASCAR2 (curvatura e taxa de viragem)
+  vel_parado_m_s: 0.5             # m/s (~1,8 km/h); abaixo disto o carro conta como parado
+  vel_min_saida_faixa_m_s: 3.0    # m/s (~11 km/h); abaixo disto suprime falsos avisos de saída (manobras)
+  direcao_intencional_graus: 4.0  # graus nas rodas; viragem ativa para o lado da linha = manobra intencional
+  tempo_seguimento_s: 2.0         # s; regra dos 2 segundos para adaptar distâncias de atenção à velocidade
+  margem_ttc_mudanca_vel_s: 0.12  # s extra em ttc_mudanca_s por cada m/s acima de 10 m/s (36 km/h)

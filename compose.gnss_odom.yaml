@@ -1,0 +1,109 @@
+# Overlay opcional para correr o GNSS/INS NovAtel, CAN bus, encoder e ESKF 3D do G07
+# (VA-2026-2027/G7-GNSS-e-Odometry, branch prod) junto com o G05 (e G01) no mesmo portátil Linux,
+# sem copiar o código do G07 para este repositório e sem duplicar RViz/Foxglove no disco.
+#
+# Pré-requisito (clone leve com sparse-checkout para NÃO descarregar ~350 MB de bags/PDFs do G07):
+#   git clone --depth 1 --branch prod --filter=blob:none --sparse \
+#       https://github.com/VA-2026-2027/G7-GNSS-e-Odometry.git ../G7-GNSS-e-Odometry
+#   git -C ../G7-GNSS-e-Odometry sparse-checkout set --no-cone /src /outros/docker /.env
+#
+# Construir a imagem leve (partilha ros:jazzy-ros-base com o G05 e o G01):
+#   docker compose -f compose.yaml -f compose.gnss_odom.yaml --profile gnss_odom build
+#
+# Exemplos de utilização:
+#   1) Os 3 grupos juntos ao vivo (tempo real + interface):
+#      bash scripts/online.sh 5 8 --lidar-frontal --lidar-driver --gnss-odom --rviz
+#   2) Os 3 grupos juntos em modo SÓ GRAVAÇÃO (leve no portátil; grava tudo no disco externo):
+#      bash scripts/online.sh 5 8 -i --sem-processamento --registar-tudo --lidar-frontal --lidar-driver --gnss-odom
+
+x-g07: &g07
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.g07-leve
+    args:
+      BASE_IMAGE: ${BASE_IMAGE:-ros:jazzy-ros-base}
+  image: va/g07-gnss-leve:latest
+  network_mode: host
+  ipc: host
+  stop_signal: SIGINT
+  stop_grace_period: 30s
+  env_file:
+    - path: ${G07_DIR:-../G7-GNSS-e-Odometry}/.env
+      required: false
+  environment:
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+    RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+  volumes:
+    - ${G07_DIR:-../G7-GNSS-e-Odometry}/src:/ws/src:ro
+    - ${G07_DIR:-../G7-GNSS-e-Odometry}/outros/docker:/opt/g07_docker:ro
+    - ${DADOS:-./data}:/data
+
+services:
+  # TF estáticas dos sensores do G07 (base_link -> imu_link, base_link -> gps)
+  g07_tf:
+    <<: *g07
+    profiles: [gnss_odom, gnss_odom_eskf]
+    command: >
+      bash -c 'ros2 run tf2_ros static_transform_publisher --frame-id base_link --child-frame-id imu_link
+      --x -1.30 --y -0.50 --z 0.50 --qx -0.5 --qy 0.5 --qz 0.5 --qw 0.5 &
+      exec ros2 run tf2_ros static_transform_publisher --frame-id base_link --child-frame-id gps
+      --x -1.00 --y 0.00 --z 1.30'
+
+  # Driver NovAtel SPAN-IGM-A1 (GNSS + IMU): /novatel/oem7/{fix,odom,inspva,inspvax,bestvel,rawimusx}
+  g07_driver:
+    <<: *g07
+    profiles: [gnss_odom]
+    restart: unless-stopped
+    command: bash /opt/g07_docker/oem7_driver.sh
+    volumes:
+      - ${G07_DIR:-../G7-GNSS-e-Odometry}/src:/ws/src:ro
+      - ${G07_DIR:-../G7-GNSS-e-Odometry}/outros/docker:/opt/g07_docker:ro
+      - ${DADOS:-./data}:/data
+      - /dev:/dev
+    device_cgroup_rules:
+      - 'c 188:* rmw'
+      - 'c 166:* rmw'
+      - 'c 4:* rmw'
+
+  # CAN bus do carro (USB2CAN listen-only): /can/raw e /can/steering_angle
+  g07_can:
+    <<: *g07
+    profiles: [gnss_odom]
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    command: bash /opt/g07_docker/can.sh
+
+  # Encoder de roda (Arduino USB série): /encoder/raw e /encoder/posicao
+  g07_encoder:
+    <<: *g07
+    profiles: [gnss_odom]
+    restart: unless-stopped
+    command: python3 /opt/g07_docker/encoder.py
+    volumes:
+      - ${G07_DIR:-../G7-GNSS-e-Odometry}/src:/ws/src:ro
+      - ${G07_DIR:-../G7-GNSS-e-Odometry}/outros/docker:/opt/g07_docker:ro
+      - ${DADOS:-./data}:/data
+      - /dev:/dev
+    device_cgroup_rules:
+      - 'c 166:* rmw'
+      - 'c 188:* rmw'
+
+  # Localização ESKF 3D em tempo real: /localizacao/eskf3d (NavSatFix) e /localizacao/eskf3d/odom (Odometry)
+  g07_localizacao:
+    <<: *g07
+    profiles: [gnss_odom, gnss_odom_eskf]
+    restart: unless-stopped
+    command: >
+      python3 -c "from va_g07.eskf3d_no import main; main()"
+      --ros-args --params-file /ws/src/va_g07/config/params.yaml
+
+  # Opcional: seguidor de rota global CSV -> /g07/objetivo e /g07/rota_local (sem grelha vazia)
+  g07_rota:
+    <<: *g07
+    profiles: [gnss_odom_rota]
+    command: >
+      python3 -c "from va_g07.rota_objetivo import main; main()"
+      --ros-args -r __ns:=/g07
+      --params-file /ws/src/va_g07/config/params.yaml
+      -p publicar_grelha:=false

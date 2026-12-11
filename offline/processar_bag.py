@@ -137,8 +137,8 @@ topico_da_camara = {cams_no_bag[c]: c for c in camaras}
 TOPICO_TRECHOS_ONLINE = leitura_bag.TOPICO_TRECHOS
 TOPICO_ESTADO_ONLINE = "/processamento/estado_camaras"
 topicos_leitura = list(topico_da_camara) + [TOPICO_TRECHOS_ONLINE, TOPICO_ESTADO_ONLINE]
-# parte 2: estrada (/estrada/centro) e LiDAR 3D frontal do G01 (/g01/*), se gravados no bag
-from va_g05 import lidar_frontal, outros_sensores  # noqa: E402
+# parte 2: estrada (/estrada/centro), LiDAR 3D frontal (G01) e GNSS/odometria/CAN (G07), se gravados no bag
+from va_g05 import estado_veiculo, lidar_frontal, outros_sensores  # noqa: E402
 TOPICO_ESTRADA = outros_sensores.TOPICO_ESTRADA
 tem_estrada = TOPICO_ESTRADA in topicos if indice_ok else True
 if tem_estrada:
@@ -159,6 +159,22 @@ for t_l, tipo_l in topicos_lidar_cfg.items():
 for t_l in papeis_lidar:
     if t_l not in topicos_leitura:
         topicos_leitura.append(t_l)
+topicos_g07_cfg = {**outros_sensores.configurados(), **outros_sensores.gnss_odom_configurados()}
+papeis_g07 = {}
+for t_g, tipo_g in topicos_g07_cfg.items():
+    if indice_ok and t_g not in topicos:
+        continue
+    if tipo_g == "nav_msgs/msg/Odometry":
+        fonte = "eskf3d" if "eskf" in t_g else ("novatel" if "novatel" in t_g else "odom")
+        papeis_g07[t_g] = ("odom", fonte)
+    elif tipo_g == "ackermann_msgs/msg/AckermannDriveStamped":
+        papeis_g07[t_g] = ("direcao", "can")
+    elif tipo_g == "sensor_msgs/msg/NavSatFix":
+        fonte = "eskf3d" if "eskf" in t_g else ("novatel" if "novatel" in t_g else "fix")
+        papeis_g07[t_g] = ("gnss", fonte)
+for t_g in papeis_g07:
+    if t_g not in topicos_leitura:
+        topicos_leitura.append(t_g)
 trechos_do_online = trechos_pedidos is None          # usar os trechos do online
 print("Trechos do registo: " + ("os gravados no online." if trechos_do_online else
                                 f"os pedidos ({args.trechos} s desde o início da sessão)."))
@@ -543,6 +559,7 @@ def tratar_evento_online(msg):
 
 estrada_avisada = False
 lidar_avisado = False
+g07_avisado = False
 t_salto = 0.0
 for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     t_atual_ns = msg.log_time_ns
@@ -574,6 +591,26 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
             if not lidar_avisado:
                 lidar_avisado = True
                 print(f"\nLiDAR 3D frontal do G01 ({msg.channel.topic}) no bag: fundido na grelha e na ultrapassagem.")
+        continue
+    papel_g07 = papeis_g07.get(msg.channel.topic)
+    if papel_g07 is not None:
+        if decisao_local is not None:
+            tipo_p, fonte_p = papel_g07
+            if tipo_p == "odom":
+                res_o = estado_veiculo.ler_odometria(msg.ros_msg, msg.log_time_ns)
+                if res_o is not None:
+                    decisao_local.atualizar_odometria(*res_o, fonte=fonte_p)
+            elif tipo_p == "direcao":
+                res_d = estado_veiculo.ler_direcao(msg.ros_msg, msg.log_time_ns)
+                if res_d is not None:
+                    decisao_local.atualizar_direcao(*res_d)
+            elif tipo_p == "gnss":
+                res_g = estado_veiculo.ler_gnss_msg(msg.ros_msg, msg.log_time_ns)
+                if res_g is not None:
+                    decisao_local.atualizar_gnss(*res_g, fonte=fonte_p)
+            if not g07_avisado:
+                g07_avisado = True
+                print(f"\nGNSS/Odometria/CAN do G07 ({msg.channel.topic}) no bag: estado do carro ativo nos avisos.")
         continue
     t_inicio = time.perf_counter()
     cam = topico_da_camara.get(msg.channel.topic, camaras[0])
@@ -733,7 +770,8 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
                                          decisao_local.p_faixa, "grelha local (vista de cima)", r["colisao"],
                                          r.get("objetos_lidar_frontal"))
             quadro = painel.quadro_avisos(ecra.shape[0], r["faixa"], r["saida"], r["colisao"], None,
-                                          ultrapassagem=r.get("ultrapassagem"))
+                                          ultrapassagem=r.get("ultrapassagem"),
+                                          estado_veiculo=r.get("estado_veiculo"))
             ecra = visual.lado_a_lado([ecra, vista, quadro])
         if duas and not janela_ajustada:
             cv2.resizeWindow(janela_nome, ecra.shape[1], ecra.shape[0])

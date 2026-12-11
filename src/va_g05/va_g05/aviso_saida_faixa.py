@@ -130,13 +130,20 @@ class AvisoSaida:
         a, b = linha
         return min(SINAL[lado] * (a + b * x) for x in (self.tras, self.frente)) - self.largura / 2
 
-    def avaliar(self, estimador, t_ns, mudanca=None, estrada=None, grelha=None, grelha_atual=None, veiculos=None):
+    def avaliar(self, estimador, t_ns, mudanca=None, estrada=None, grelha=None, grelha_atual=None, veiculos=None,
+                estado_carro=None, p_estado=None):
         """estimador: aviso_faixa.EstimadorFaixas (as linhas da própria faixa, de cada lado, sempre
         estimadas, qualquer que seja o modo_faixa); mudanca: o aviso de mudança de faixa (para o PERIGO);
         estrada: EstradaLocal recente (ou None), sem linha nem berma desse lado; grelha, grelha_atual,
-        veiculos: a grelha local, para a berma quando não há linha (None = sem berma)."""
+        veiculos: a grelha local, para a berma quando não há linha (None = sem berma);
+        estado_carro: resumo de estado_veiculo.EstadoVeiculo (velocidade e direção CAN do G07)."""
         t_s = t_ns / 1e9
         d_max = float(self.p["distancia_max_m"])
+        ec = estado_carro if (estado_carro or {}).get("ativo") else None
+        v_carro = ec.get("velocidade_m_s") if ec else None
+        dir_graus = ec.get("direcao_graus") if ec else None
+        v_min = float((p_estado or {}).get("vel_min_saida_faixa_m_s", 3.0))
+        dir_int = float((p_estado or {}).get("direcao_intencional_graus", 4.0))
         res = {}
         for lado in LADOS:
             info = {"estado": "SEM_LINHA"}
@@ -186,7 +193,14 @@ class AvisoSaida:
             else:
                 info["estado"] = "OK"
             ocupada = (mudanca or {}).get(lado, {}).get("estado") == "OCUPADA"
-            info["perigo"] = bool(ocupada and info["estado"] in ("A_PISAR", "PERTO", "A_APROXIMAR"))
+            em_alerta = info["estado"] in ("A_PISAR", "PERTO", "A_APROXIMAR")
+            if em_alerta and v_carro is not None and abs(v_carro) < v_min and not ocupada:
+                info["estado"] = "OK"
+                info["suprimido"] = "baixa_velocidade"
+                em_alerta = False
+            if em_alerta and dir_graus is not None and SINAL[lado] * float(dir_graus) >= dir_int:
+                info["manobra_intencional"] = True
+            info["perigo"] = bool(ocupada and em_alerta)
             res[lado] = info
         return res
 

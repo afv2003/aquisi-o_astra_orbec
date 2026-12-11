@@ -63,6 +63,16 @@ DEFINICAO_MARKER_ARRAY = (
     + "MSG: visualization_msgs/MeshFile\nstring filename\nuint8[] data\n"
 )
 
+DEFINICAO_ACKERMANN = (
+    "std_msgs/Header header\nackermann_msgs/AckermannDrive drive\n" + _SEP + _HEADER + _SEP
+    + "MSG: ackermann_msgs/AckermannDrive\nfloat32 steering_angle\nfloat32 steering_angle_velocity\n"
+      "float32 speed\nfloat32 acceleration\nfloat32 jerk\n"
+)
+
+DEFINICAO_POSE_STAMPED = (
+    "std_msgs/Header header\ngeometry_msgs/Pose pose\n" + _SEP + _HEADER + _SEP + _POSE
+)
+
 # tipos que se sabem gravar (definição da mensagem para o MCAP)
 DEFINICOES = {"sensor_msgs/msg/NavSatFix": DEFINICAO_NAVSATFIX,
               "nav_msgs/msg/Odometry": DEFINICAO_ODOMETRIA,
@@ -70,6 +80,8 @@ DEFINICOES = {"sensor_msgs/msg/NavSatFix": DEFINICAO_NAVSATFIX,
               "nav_msgs/msg/Path": gravacao_online.DEFINICAO_CAMINHO,
               "sensor_msgs/msg/PointCloud2": DEFINICAO_POINTCLOUD2,
               "visualization_msgs/msg/MarkerArray": DEFINICAO_MARKER_ARRAY,
+              "ackermann_msgs/msg/AckermannDriveStamped": DEFINICAO_ACKERMANN,
+              "geometry_msgs/msg/PoseStamped": DEFINICAO_POSE_STAMPED,
               "std_msgs/msg/String": gravacao_online.DEFINICAO_STRING}
 TOPICO_ESTRADA = "/estrada/centro"
 TIPO_GNSS = "sensor_msgs/msg/NavSatFix"
@@ -90,6 +102,24 @@ LIDAR_FRONTAL_POR_OMISSAO = {
     TOPICO_LIDAR_FRONTAL_ESTADO: "std_msgs/msg/String",
 }
 
+# GNSS/ESKF 3D, Odometria, CAN e Rota (G07; VA-2026-2027/G7-GNSS-e-Odometry, branch prod)
+TOPICO_G07_FIX = "/localizacao/eskf3d"
+TOPICO_G07_ODOM = "/localizacao/eskf3d/odom"
+TOPICO_G07_FIX_BRUTO = "/novatel/oem7/fix"
+TOPICO_G07_ODOM_BRUTO = "/novatel/oem7/odom"
+TOPICO_G07_DIRECAO = "/can/steering_angle"
+TOPICO_G07_ROTA = "/g07/rota_local"
+TOPICO_G07_OBJETIVO = "/g07/objetivo"
+GNSS_ODOM_POR_OMISSAO = {
+    TOPICO_G07_FIX: TIPO_GNSS,
+    TOPICO_G07_ODOM: "nav_msgs/msg/Odometry",
+    TOPICO_G07_FIX_BRUTO: TIPO_GNSS,
+    TOPICO_G07_ODOM_BRUTO: "nav_msgs/msg/Odometry",
+    TOPICO_G07_DIRECAO: "ackermann_msgs/msg/AckermannDriveStamped",
+    TOPICO_G07_ROTA: "nav_msgs/msg/Path",
+    TOPICO_G07_OBJETIVO: "geometry_msgs/msg/PoseStamped",
+}
+
 
 def _ler_lista(texto, omissao, nome_env):
     texto = (os.environ.get(nome_env, "") if texto is None else texto).strip()
@@ -100,7 +130,8 @@ def _ler_lista(texto, omissao, nome_env):
     res = {}
     for item in texto.replace(",", " ").split():
         topico, _, tipo = item.partition("=")
-        tipo = tipo or omissao.get(topico) or POR_OMISSAO.get(topico) or LIDAR_FRONTAL_POR_OMISSAO.get(topico)
+        tipo = (tipo or omissao.get(topico) or POR_OMISSAO.get(topico)
+                or LIDAR_FRONTAL_POR_OMISSAO.get(topico) or GNSS_ODOM_POR_OMISSAO.get(topico))
         if tipo in DEFINICOES:
             res[topico] = tipo
         else:
@@ -119,10 +150,16 @@ def lidar_frontal_configurados(texto=None):
     return _ler_lista(texto, LIDAR_FRONTAL_POR_OMISSAO, "LIDAR_FRONTAL")
 
 
-def todos_configurados(texto_outros=None, texto_lidar=None):
-    """Junta OUTROS_SENSORES e LIDAR_FRONTAL (sem duplicar tópicos)."""
+def gnss_odom_configurados(texto=None):
+    """{tópico: tipo} do GNSS/ESKF 3D, odometria, CAN e rota (G07) via GNSS_ODOM (vazia: /localizacao/*, ...)."""
+    return _ler_lista(texto, GNSS_ODOM_POR_OMISSAO, "GNSS_ODOM")
+
+
+def todos_configurados(texto_outros=None, texto_lidar=None, texto_gnss=None):
+    """Junta OUTROS_SENSORES, LIDAR_FRONTAL e GNSS_ODOM (sem duplicar tópicos)."""
     res = configurados(texto_outros)
     res.update(lidar_frontal_configurados(texto_lidar))
+    res.update(gnss_odom_configurados(texto_gnss))
     return res
 
 

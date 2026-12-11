@@ -99,7 +99,7 @@ def _bgr_para_rgb(c):
 
 
 def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, largura=300,
-                  ultrapassagem=None):
+                  ultrapassagem=None, estado_veiculo=None):
     """Coluna com o estado dos avisos (texto com acentos, como o painel das câmaras): mudança de faixa,
     saída de faixa e colisão, de cada lado, e o estado do planeador A* (None = não corre)."""
     import cv2
@@ -165,6 +165,20 @@ def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, 
         linha("Ultrapassagem (G01 + G05)", f_sec, (156, 163, 175))
         item("Decisão", aviso_ultrapassagem.texto(ultrapassagem),
              aviso_ultrapassagem.COR.get(ultrapassagem.get("estado"), (140, 140, 140)))
+    ec = estado_veiculo or (ultrapassagem or {}).get("estado_veiculo")
+    if ec and ec.get("ativo"):
+        y += int(6 * esc)
+        linha("Veículo (G07)", f_sec, (156, 163, 175))
+        partes = []
+        if ec.get("velocidade_kmh") is not None:
+            partes.append(f"{ec['velocidade_kmh']:.1f} km/h")
+        if ec.get("direcao_graus") is not None:
+            partes.append(f"rodas {ec['direcao_graus']:+.1f}°")
+        if ec.get("gnss"):
+            sig = ec["gnss"].get("sigma_m")
+            partes.append(f"{ec['gnss']['fonte']}" + (f" ±{sig:.2f}m" if sig is not None else ""))
+        if partes:
+            linha(" · ".join(partes), f_txt)
     y += int(6 * esc)
     linha("Planeador A*", f_sec, (156, 163, 175))
     linha(planeador if planeador else "não corre (offline)" if planeador is None else "sem estado", f_txt)

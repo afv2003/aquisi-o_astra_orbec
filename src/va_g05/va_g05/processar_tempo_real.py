@@ -96,8 +96,9 @@ from . import aviso_ultrapassagem  # parte 2: ultrapassagem (LiDAR frontal G01 +
 from . import resumo_avisos     # resumo dos avisos (estados, episódios, alertas), o mesmo do offline
 from . import relogio           # verificação da hora do PC (NTP)
 from . import caminhos          # config/, modelos/ e a pasta dos dados (data/)
+from . import estado_veiculo    # parte 2: velocidade, direção CAN e GNSS/ESKF 3D do G07
 from . import lidar_frontal     # parte 2: LiDAR 3D frontal do G01 (grelha, seguimento e TTC frontal)
-from . import outros_sensores   # parte 2: GNSS, odometria, TF, estrada e LiDAR frontal G01
+from . import outros_sensores   # parte 2: GNSS, odometria, TF, estrada, LiDAR frontal G01 e G07
 
 PASTA_REGISTO = Path(os.environ.get("PASTA_REGISTO") or caminhos.DADOS)   # /data no Docker (./data)
 TOPICO_ESTADO = "/processamento/estado_camaras"
@@ -150,6 +151,10 @@ class ProcessadorMultiCamara(Node):
         self.estrada_bruta = None                            # última /estrada/centro (bytes, instante de chegada)
         self.lidar_bruto = {}                                # papel -> (bytes, instante de chegada)
         self.papeis_lidar = {}                               # tópico -> "caixas" | "obstaculos" | "estrada"
+        self.odom_bruta = {}                                 # fonte -> (bytes, instante de chegada)
+        self.direcao_bruta = None                            # última /can/steering_angle (bytes, chegada)
+        self.gnss_bruto = {}                                 # fonte -> (bytes, instante de chegada)
+        self.pub_objetivo = None                             # encaminha /g07/objetivo -> /<grupo>/objetivo (A*)
         self.contagem_outros = {}                            # mensagens recebidas de cada outro sensor
 
     def preparar_outros(self, topicos, papeis_lidar=None):
@@ -167,9 +172,17 @@ class ProcessadorMultiCamara(Node):
             ativos.append(topico)
         return ativos
 
+    @staticmethod
+    def _fonte_g07(topico, padrao):
+        if "eskf" in topico:
+            return "eskf3d"
+        if "novatel" in topico:
+            return "novatel"
+        return padrao
+
     def outro_callback(self, dados, topico, tipo):
-        """Outro sensor (GNSS, odometria, TF, estrada, LiDAR frontal G01): gravado nos trechos; estrada e
-        LiDAR frontal entram na grelha e nos avisos."""
+        """Outro sensor (G01 LiDAR frontal, G07 GNSS/ESKF/CAN/Rota, estrada): gravado nos trechos;
+        alimenta grelha, avisos e (se houver /g07/objetivo) o planeador A*."""
         agora = self.relogio_ns()                           # em reprodução, o instante do bag
         n = self.contagem_outros.get(topico, 0)
         self.contagem_outros[topico] = n + 1
@@ -177,8 +190,16 @@ class ProcessadorMultiCamara(Node):
             print(f"Outro sensor a chegar: {topico} ({tipo.split('/')[-1]}); gravado nos trechos.")
         if self.gravador is not None:
             self.gravador.mensagem(outros_sensores.chave(topico), dados, agora)
-        if tipo == "nav_msgs/msg/Path":
+        if topico == outros_sensores.TOPICO_ESTRADA and tipo == "nav_msgs/msg/Path":
             self.estrada_bruta = (dados, agora)
+        elif tipo == "nav_msgs/msg/Odometry":
+            self.odom_bruta[self._fonte_g07(topico, "odom")] = (dados, agora)
+        elif tipo == "ackermann_msgs/msg/AckermannDriveStamped":
+            self.direcao_bruta = (dados, agora)
+        elif tipo == "sensor_msgs/msg/NavSatFix":
+            self.gnss_bruto[self._fonte_g07(topico, "fix")] = (dados, agora)
+        elif tipo == "geometry_msgs/msg/PoseStamped" and self.pub_objetivo is not None:
+            self.pub_objetivo.publish(dados)                # encaminha /g07/objetivo -> /g05/objetivo (A*)
         papel = self.papeis_lidar.get(topico)
         if papel is not None:
             self.lidar_bruto[papel] = (dados, agora)
@@ -190,6 +211,7 @@ class ProcessadorMultiCamara(Node):
     def preparar_grelha(self, topico, grupo):
         """Publicadores da grelha local (nav_msgs/OccupancyGrid) e do aviso de faixa; e subscrição (em
         bruto, para gravar) das saídas do planeador A* comum."""
+        from geometry_msgs.msg import PoseStamped
         from nav_msgs.msg import OccupancyGrid, Path as RosPath
         self.OccupancyGrid = OccupancyGrid
         self.pub_grelha = self.create_publisher(OccupancyGrid, topico, 10)
@@ -197,6 +219,7 @@ class ProcessadorMultiCamara(Node):
         self.pub_saida = self.create_publisher(String, f"/{grupo}/aviso_saida_faixa", 10)
         self.pub_colisao = self.create_publisher(String, f"/{grupo}/aviso_colisao", 10)
         self.pub_ultrapassagem = self.create_publisher(String, f"/{grupo}/aviso_ultrapassagem", 10)
+        self.pub_objetivo = self.create_publisher(PoseStamped, f"/{grupo}/objetivo", 10)
         for chave, tipo, nome in (("estado", String, "estado"), ("caminho", RosPath, "caminho_local"),
                                   ("zona", OccupancyGrid, "zona_proibida")):
             self.create_subscription(tipo, f"/{grupo}/{nome}", partial(self.planeador_callback, chave=chave),
@@ -456,6 +479,9 @@ def main():
             usos.append("a estrada entra nos avisos")
         if any(t in papeis_lidar for t in ativos_outros):
             usos.append("o LiDAR frontal (G01) entra na grelha, colisão e ultrapassagem")
+        if any(t in ativos_outros for t in (outros_sensores.TOPICO_G07_ODOM, outros_sensores.TOPICO_G07_DIRECAO,
+                                            outros_sensores.TOPICO_G07_FIX)):
+            usos.append("o GNSS/odometria/CAN (G07) entra no estado do carro, avisos e A*")
         print(f"Outros sensores (parte 2): {', '.join(ativos_outros)} (gravados nos trechos, se existirem"
               + (f"; {'; '.join(usos)})" if usos else ")"))
     rep_info = {}
@@ -752,6 +778,40 @@ def main():
                             m_l = deserialize_message(dados_l, PointCloud2)
                             pts_l = lidar_frontal.ler_pointcloud2_xyz(m_l)
                             metodo(pts_l, outros_sensores.stamp_ns(m_l.header, t_chegada))
+                if decisao_local is not None and no_ros.odom_bruta:
+                    # parte 2: velocidade real do carro (G07 ESKF 3D / NovAtel / odom)
+                    from nav_msgs.msg import Odometry
+                    for fonte_o in list(no_ros.odom_bruta):
+                        item = no_ros.odom_bruta.pop(fonte_o, None)
+                        if item is None:
+                            continue
+                        dados_o, t_chegada = item
+                        res_o = estado_veiculo.ler_odometria(deserialize_message(dados_o, Odometry), t_chegada)
+                        if res_o is not None:
+                            decisao_local.atualizar_odometria(*res_o, fonte=fonte_o)
+                if decisao_local is not None and no_ros.direcao_bruta is not None:
+                    # parte 2: ângulo das rodas do CAN (G07)
+                    dados_d, t_chegada = no_ros.direcao_bruta
+                    no_ros.direcao_bruta = None
+                    try:
+                        from ackermann_msgs.msg import AckermannDriveStamped
+                        res_d = estado_veiculo.ler_direcao(
+                            deserialize_message(dados_d, AckermannDriveStamped), t_chegada)
+                        if res_d is not None:
+                            decisao_local.atualizar_direcao(*res_d)
+                    except ImportError:
+                        pass
+                if decisao_local is not None and no_ros.gnss_bruto:
+                    # parte 2: GNSS filtrado ESKF 3D / NovAtel (G07)
+                    from sensor_msgs.msg import NavSatFix
+                    for fonte_g in list(no_ros.gnss_bruto):
+                        item = no_ros.gnss_bruto.pop(fonte_g, None)
+                        if item is None:
+                            continue
+                        dados_g, t_chegada = item
+                        res_g = estado_veiculo.ler_gnss_msg(deserialize_message(dados_g, NavSatFix), t_chegada)
+                        if res_g is not None:
+                            decisao_local.atualizar_gnss(*res_g, fonte=fonte_g)
                 if decisao_local is not None and cam in montagem["camaras"]:
                     calib = corretor[cam].calibracao if cam in corretor else calibracao_sem_correcao.get(cam)
                     k = geometria.matriz_intrinseca(calib, frame.shape[1], frame.shape[0], corrigida)

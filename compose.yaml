@@ -72,6 +72,7 @@ services:
       TRECHOS_REPRODUCAO: ${TRECHOS_REPRODUCAO:-}
       OUTROS_SENSORES: ${OUTROS_SENSORES:-}
       LIDAR_FRONTAL: ${LIDAR_FRONTAL:-}
+      GNSS_ODOM: ${GNSS_ODOM:-}
     volumes:
       - ${PASTA_BAG:-./data}:/bag:ro
     command: reprodutor /bag/${BAG:-indicar_BAG}
@@ -98,6 +99,7 @@ services:
       PASTA_REGISTO: /data
       OUTROS_SENSORES: ${OUTROS_SENSORES:-}   # vazio: /fix /odom /tf /estrada/centro (README, 3.15)
       LIDAR_FRONTAL: ${LIDAR_FRONTAL:-}       # vazio: /g01/estrada /obstaculos /caixas_obstaculos /limites_estrada /estado
+      GNSS_ODOM: ${GNSS_ODOM:-}               # vazio: /localizacao/eskf3d* /novatel/oem7/* /can/steering_angle /g07/*
     profiles: [sensor, reproduzir]   # com as câmaras ou com um bag (no simulador da aula 11 não há imagens)
     stop_grace_period: 30s
     command: percecao
@@ -189,6 +191,8 @@ services:
       /processamento/painel /processamento/estado_camaras
       /fix /odom /tf /cmd_vel /scan /estrada/centro /estrada/rota
       /g01/estrada /g01/obstaculos /g01/caixas_obstaculos /g01/limites_estrada /g01/estado
+      /localizacao/eskf3d /localizacao/eskf3d/odom /novatel/oem7/fix /novatel/oem7/odom
+      /can/steering_angle /g07/rota_local /g07/objetivo /${GRUPO:-g05}/objetivo
       /sim/veiculos /sim/distancia_real /sim/desvio_lateral
       /${GRUPO:-g05}/distancia_livre /${GRUPO:-g05}/obstaculo /${GRUPO:-g05}/faixa
       /${GRUPO:-g05}/estado_manobra /${GRUPO:-g05}/objetivo'

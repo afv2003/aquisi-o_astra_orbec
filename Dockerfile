@@ -19,6 +19,7 @@ ARG ONNX_PKG=onnxruntime
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-jazzy-usb-cam \
         ros-jazzy-compressed-image-transport \
+        ros-jazzy-ackermann-msgs \
         ros-jazzy-rosbag2-storage-mcap \
         ros-jazzy-rviz2 \
         ros-jazzy-foxglove-bridge \

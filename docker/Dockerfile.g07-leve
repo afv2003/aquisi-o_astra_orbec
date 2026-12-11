@@ -1,0 +1,45 @@
+# Imagem leve para correr os drivers e o ESKF 3D do G07 (VA-2026-2027/G7-GNSS-e-Odometry, branch prod)
+# junto com o G05 (e G01) no mesmo portátil Linux.
+# Partilha a mesma base ros:jazzy-ros-base e omite rviz2 e foxglove-bridge (já presentes no G05),
+# poupando ~1,5 GB no disco interno.
+#
+# Construção:
+#   docker compose -f compose.yaml -f compose.gnss_odom.yaml --profile gnss_odom build
+ARG BASE_IMAGE=ros:jazzy-ros-base
+FROM ${BASE_IMAGE}
+SHELL ["/bin/bash", "-c"]
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ros-jazzy-novatel-oem7-driver \
+        ros-jazzy-ros2-socketcan \
+        ros-jazzy-can-msgs \
+        ros-jazzy-ackermann-msgs \
+        ros-jazzy-rosbag2-storage-mcap \
+        ros-jazzy-tf2-ros \
+        iproute2 \
+        can-utils \
+        python3-serial \
+        python3-numpy \
+    && rm -rf /var/lib/apt/lists/*
+
+# Registo mínimo no ament_index para o va_g07 funcionar diretamente a partir do volume /ws/src (sem colcon build)
+RUN mkdir -p /opt/g07_index/share/ament_index/resource_index/packages \
+    && touch /opt/g07_index/share/ament_index/resource_index/packages/va_g07 \
+    && ln -s /ws/src/va_g07 /opt/g07_index/share/va_g07
+
+WORKDIR /ws
+ENV PYTHONPATH="/ws/src/va_g07:/opt/g07_docker:${PYTHONPATH}"
+ENV PATH="/opt/g07_docker:${PATH}"
+ENV AMENT_PREFIX_PATH="/opt/g07_index:${AMENT_PREFIX_PATH}"
+ENV NOVATEL_OEM7_DRIVER_PARAM_OVERRIDES_PATH="/opt/g07_docker/oem7_overrides.yaml"
+
+RUN printf '%s\n' \
+        '#!/bin/bash' \
+        'set -e' \
+        'source /opt/ros/jazzy/setup.bash' \
+        'export AMENT_PREFIX_PATH="/opt/g07_index:${AMENT_PREFIX_PATH}"' \
+        'exec "$@"' \
+        > /entrypoint.sh && chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["bash"]

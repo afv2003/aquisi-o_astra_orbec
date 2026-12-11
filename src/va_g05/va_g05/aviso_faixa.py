@@ -231,15 +231,21 @@ def poligono(faixa, p):
 
 
 # --------------------------------------------------------------------------- aviso
-def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=None, memoria=None):
+def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=None, memoria=None,
+            estado_carro=None, p_estado=None):
     """
     Estado de cada lado. grelha: GrelhaLocal; grelha_atual: grelha combinada (int8); veiculos: células
     com veículos/peões (GrelhaLocal.veiculos); faixas: EstimadorFaixas.atualizar (None = centro);
     objetos: objetos seguidos com a posição no chão ("x", "y") e o tempo até contacto ("ttc_s");
-    memoria: dicionário guardado entre chamadas (o último OCUPADA de cada lado, para manter_ocupada_s).
+    memoria: dicionário guardado entre chamadas (o último OCUPADA de cada lado, para manter_ocupada_s);
+    estado_carro: resumo de estado_veiculo.EstadoVeiculo (com velocidade real, ttc_mudanca_s cresce).
     Devolve {lado: {estado, ...}}.
     """
     faixas = faixas or faixas_centro(p)
+    ttc_limiar = float(p["ttc_mudanca_s"])
+    v_carro = (estado_carro or {}).get("velocidade_m_s") if (estado_carro or {}).get("ativo") else None
+    if v_carro is not None and v_carro > 10.0:
+        ttc_limiar += float((p_estado or {}).get("margem_ttc_mudanca_vel_s", 0.12)) * (v_carro - 10.0)
     res = {}
     for lado, zona in zonas(grelha, p, faixas).items():
         faixa = faixas.get(lado) or {}
@@ -263,7 +269,7 @@ def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=N
         aprox = min(perto, key=lambda o: o["ttc_s"]) if perto else None
         if aprox is not None:
             info["a_aproximar"] = {"ttc_s": aprox["ttc_s"], "classe": aprox["classe"], "x": aprox["x"]}
-        rapido = aprox is not None and aprox["ttc_s"] <= float(p["ttc_mudanca_s"])
+        rapido = aprox is not None and aprox["ttc_s"] <= ttc_limiar
         ocupada = int(veic.sum()) >= int(p["min_celulas_veiculo"])
         if not conhecida(faixa):
             info.update(estado="SEM_INFORMACAO", motivo="sem estrada" if faixa.get("modo") == "estrada" else "sem linhas")

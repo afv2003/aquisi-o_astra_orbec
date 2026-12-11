@@ -27,6 +27,8 @@ uso() {
     echo "  --gravar            : grava também os resultados (ros2 bag: grelha, avisos, caminho) em data/"
     echo "  --lidar-frontal     : arranca também a perceção frontal do G01 (compose.lidar_frontal.yaml)"
     echo "  --lidar-driver      : com --lidar-frontal, arranca também o driver Velodyne VLP-16 frontal"
+    echo "  --gnss-odom         : arranca também os sensores + ESKF 3D do G07 (compose.gnss_odom.yaml)"
+    echo "  --gnss-rota         : com --gnss-odom, arranca também o seguidor de rota (/g07/objetivo -> A*)"
     echo "  --sem-correcao      : não corrige a distorção da lente (por omissão usa config/camera_astra_<N>.yaml)"
     echo "  ao vivo:"
     echo "  --percurso <nome>   : junta o nome do percurso ao da sessão (g05_camaras_<data_hora>_<nome>)"
@@ -66,6 +68,8 @@ FOXGLOVE=0
 GRAVAR=0
 LIDAR_FRONTAL_UP=0
 LIDAR_DRIVER_UP=0
+GNSS_ODOM_UP=0
+GNSS_ROTA_UP=0
 BAG_PEDIDO=""
 CAMARA_BAG=""
 PERCURSO=""
@@ -82,6 +86,8 @@ while [ $# -gt 0 ]; do
         --gravar) GRAVAR=1 ;;
         --lidar-frontal) LIDAR_FRONTAL_UP=1 ;;
         --lidar-driver) LIDAR_FRONTAL_UP=1; LIDAR_DRIVER_UP=1 ;;
+        --gnss-odom) GNSS_ODOM_UP=1 ;;
+        --gnss-rota) GNSS_ODOM_UP=1; GNSS_ROTA_UP=1 ;;
         --bag) [ $# -ge 2 ] || uso; BAG_PEDIDO="$2"; shift ;;
         --taxa) [ $# -ge 2 ] || uso; TAXA="$2"; shift ;;
         --trechos) [ $# -ge 2 ] || uso; TRECHOS_REPRODUCAO="$2"; shift ;;
@@ -114,6 +120,18 @@ if [ "$LIDAR_FRONTAL_UP" = "1" ]; then
     fi
     export G01_DIR
     COMPOSE_FILES+=(-f "$RAIZ/compose.lidar_frontal.yaml")
+fi
+if [ "$GNSS_ODOM_UP" = "1" ]; then
+    G07_DIR="$(valor_env G07_DIR ../G7-GNSS-e-Odometry)"
+    case "$G07_DIR" in /*) ;; *) G07_DIR="$RAIZ/$G07_DIR" ;; esac
+    if [ ! -d "$G07_DIR/src/va_g07" ]; then
+        echo "Erro: repositório do G07 não encontrado em '$G07_DIR'."
+        echo "  Clone leve (branch prod, < 1 MB): ver docs/integracao_gnss_odom.md"
+        echo "  ou defina G07_DIR no .env."
+        exit 1
+    fi
+    export G07_DIR
+    COMPOSE_FILES+=(-f "$RAIZ/compose.gnss_odom.yaml")
 fi
 ONNX_PKG="$(valor_env ONNX_PKG onnxruntime)"
 USAR_GPU="$(valor_env USAR_GPU auto)"
@@ -322,6 +340,22 @@ if [ "$LIDAR_FRONTAL_UP" = "1" ]; then
         fi
     fi
 fi
+if [ "$GNSS_ODOM_UP" = "1" ]; then
+    if compose --profile gnss_odom up -d --no-deps g07_tf g07_driver g07_can g07_encoder g07_localizacao; then
+        extras+=(g07_tf g07_driver g07_can g07_encoder g07_localizacao)
+        echo "GNSS/ESKF 3D + CAN + Encoder (G07): ativos ($G07_DIR)"
+    else
+        echo "Aviso: os serviços do G07 não arrancaram (construiu a imagem com compose.gnss_odom.yaml?)."
+    fi
+    if [ "$GNSS_ROTA_UP" = "1" ]; then
+        if compose --profile gnss_odom_rota up -d --no-deps g07_rota; then
+            extras+=(g07_rota)
+            echo "Rota global (G07): /g07/objetivo -> /g05/objetivo (planeador A*) ativo"
+        else
+            echo "Aviso: o seguidor de rota do G07 não arrancou."
+        fi
+    fi
+fi
 
 # --abort-on-container-exit: ao terminar a perceção (tecla Q, fim do bag, Ctrl+C), pára os outros.
 # O Ctrl+C pára tudo da mesma forma (a perceção fecha o bag e grava o resumo); o script continua
@@ -333,6 +367,7 @@ if [ ${#extras[@]} -gt 0 ]; then
     # o gravador recebe o SIGINT do "stop" e fecha o bag antes de ser removido
     extras_perfis=(--profile rviz --profile foxglove --profile gravar)
     [ "$LIDAR_FRONTAL_UP" = "1" ] && extras_perfis+=(--profile lidar_frontal --profile lidar_frontal_driver)
+    [ "$GNSS_ODOM_UP" = "1" ] && extras_perfis+=(--profile gnss_odom --profile gnss_odom_rota)
     compose "${extras_perfis[@]}" stop "${extras[@]}" >/dev/null 2>&1 || true
     compose "${extras_perfis[@]}" rm -f "${extras[@]}" >/dev/null 2>&1 || true
 fi

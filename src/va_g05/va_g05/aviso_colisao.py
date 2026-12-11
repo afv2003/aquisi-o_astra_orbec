@@ -76,19 +76,34 @@ def zona(o, faixas, carro_tras, p, largura_faixa, carro_frente=3.0):
     return "fora"
 
 
-def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
+def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None, estado_carro=None, p_estado=None):
     """
-    objetos: objetos seguidos (seguimento.py), com "x", "y" (posição aproximada no chão, ou None),
+    objetos: objetos seguidos (seguimento.py e lidar_frontal.py), com "x", "y" (posição no chão, ou None),
     "ttc_s", "camara"; faixas: aviso_faixa (EstimadorFaixas.atualizar); carro: (trás, frente, largura);
-    alturas_img: {câmara: altura da imagem em px} (para "objeto grande").
+    alturas_img: {câmara: altura da imagem em px} (para "objeto grande");
+    estado_carro: resumo de estado_veiculo.EstadoVeiculo (velocidade real do G07, se existir).
     Devolve {"estado", "zona", "objeto" (o mais grave), "objetos": [com "zona" e "nivel"]}.
     """
     faixas = faixas or aviso_faixa.faixas_centro(p_faixa)
+    v_carro = (estado_carro or {}).get("velocidade_m_s") if (estado_carro or {}).get("ativo") else None
+    t_seg = float((p_estado or {}).get("tempo_seguimento_s", 2.0))
+    x_perto_frente = float(p.get("x_perto_frente", 7.0))
+    x_perto_atras = float(p["x_perto_atras"])
+    if v_carro is not None and v_carro > 0.5:
+        # regra dos 2 segundos: com maior velocidade, a distância de atenção à frente e atrás cresce
+        x_perto_frente = min(float(p.get("x_frente_max", 20.0)),
+                             max(x_perto_frente, float(carro[1]) + v_carro * t_seg))
+        x_perto_atras = max(float(p["x_tras_max"]),
+                            min(x_perto_atras, float(carro[0]) - v_carro * t_seg))
     lista = []
     for o in objetos or []:
         o = dict(o)
         z = zona(o, faixas, carro[0], p, float(p_faixa["largura_faixa"]), carro[1])
         ttc = o.get("ttc_s")
+        if v_carro is not None and o.get("vx_m_s") is not None:
+            v_abs = float(v_carro) + float(o["vx_m_s"])
+            o["v_abs_m_s"] = round(v_abs, 2)
+            o["parado"] = abs(v_abs) < 1.0
         nivel = "LIVRE"
         if z != "fora" and ttc is not None and ttc <= float(p["ttc_perigo_s"]):
             nivel = "PERIGO"
@@ -98,9 +113,9 @@ def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
             h_img = (alturas_img or {}).get(o.get("camara"))
             if h_img and (o["caixa"][3] - o["caixa"][1]) >= float(p["fracao_grande"]) * h_img:
                 nivel, z = "PERIGO", "perto"
-        elif z == "atras" and o.get("categoria") == "veiculo" and o["x"] >= float(p["x_perto_atras"]):
+        elif z == "atras" and o.get("categoria") == "veiculo" and o["x"] >= x_perto_atras:
             nivel = "ATENCAO"
-        elif z == "frente" and o["x"] <= float(p.get("x_perto_frente", 7.0)):
+        elif z == "frente" and o["x"] <= x_perto_frente:
             nivel = "ATENCAO"
         o.update(zona=z, nivel=nivel)
         lista.append(o)
@@ -111,7 +126,7 @@ def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
     if pior is not None and estado != "LIVRE":
         res["zona"] = pior["zona"]
         obj = {k: pior.get(k) for k in ("classe", "camara", "ttc_s", "x", "y", "id")}
-        for extra in ("fonte", "vx_m_s", "ameaca"):
+        for extra in ("fonte", "vx_m_s", "v_abs_m_s", "parado", "ameaca"):
             if pior.get(extra) is not None:
                 obj[extra] = pior[extra]
         res["objeto"] = obj

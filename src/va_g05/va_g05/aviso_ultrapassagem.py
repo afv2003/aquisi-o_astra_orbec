@@ -156,22 +156,30 @@ def _obstaculo_faixa_lado_frente(lado, grelha, camada_lidar, objetos_f, faixas, 
     return None
 
 
-def avaliar(grelha, camada_lidar, objetos_lidar_f, faixas, aviso_faixa_res, p, p_faixa, p_lidar, carro):
+def avaliar(grelha, camada_lidar, objetos_lidar_f, faixas, aviso_faixa_res, p, p_faixa, p_lidar, carro,
+            estado_carro=None):
     """
-    Combina o LiDAR 3D frontal (G01) com o aviso de mudança de faixa das câmaras laterais (G05).
-    Devolve {"estado", "lado_sugerido", "lidar_ativo", "obstaculo_frente", "esquerda": {...}, "direita": {...}}.
+    Combina o LiDAR 3D frontal (G01), as câmaras laterais (G05) e o estado cinemático do carro (G07).
+    Devolve {"estado", "lado_sugerido", "lidar_ativo", "obstaculo_frente", "estado_veiculo",
+    "esquerda": {...}, "direita": {...}}.
     """
     faixas = faixas or aviso_faixa.faixas_centro(p_faixa)
     lidar_ativo = camada_lidar is not None or bool(objetos_lidar_f)
     ignorar_low = bool((p_lidar or {}).get("ignorar_ameaca_baixa_ultrapassagem", True))
     objs = lidar_frontal.confirmados(objetos_lidar_f, ignorar_low=ignorar_low)
+    ec = estado_carro if (estado_carro or {}).get("ativo") else None
 
     if not lidar_ativo:
         lados = {lado: {"estado": "SEM_INFORMACAO", "motivo": "sem lidar frontal"} for lado in LADOS}
         return {"estado": "SEM_INFORMACAO", "lado_sugerido": None, "lidar_ativo": False,
-                "obstaculo_frente": None, **lados}
+                "obstaculo_frente": None, "estado_veiculo": ec, **lados}
 
     obst_frente = _obstaculo_propria_faixa(grelha, camada_lidar, objs, faixas, p, p_faixa, carro[1])
+    if obst_frente is not None and ec is not None and ec.get("velocidade_m_s") is not None \
+            and obst_frente.get("vx_m_s") is not None:
+        v_abs = float(ec["velocidade_m_s"]) + float(obst_frente["vx_m_s"])
+        obst_frente["v_abs_m_s"] = round(v_abs, 2)
+        obst_frente["parado"] = abs(v_abs) < 1.0
     exigir_tracejada = bool(p.get("exigir_linha_tracejada", False))
 
     lados = {}
@@ -220,6 +228,7 @@ def avaliar(grelha, camada_lidar, objetos_lidar_f, faixas, aviso_faixa_res, p, p
         "lado_sugerido": sugerido,
         "lidar_ativo": True,
         "obstaculo_frente": obst_frente,
+        "estado_veiculo": ec,
         **lados,
     }
 

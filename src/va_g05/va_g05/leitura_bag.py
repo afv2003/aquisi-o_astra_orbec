@@ -73,20 +73,23 @@ def topicos_do_tipo(caminho, tipo, indice_ok=True):
     if indice_ok:
         return sorted(t for t, n in tipos_do_bag(caminho).items() if n == tipo)
     from . import outros_sensores
-    return sorted(t for t, n in outros_sensores.POR_OMISSAO.items() if n == tipo)
+    todos = {**outros_sensores.POR_OMISSAO, **outros_sensores.GNSS_ODOM_POR_OMISSAO}
+    return sorted(t for t, n in todos.items() if n == tipo)
 
 
 def ler_gnss(caminho, indice_ok=True, inicio_ns=None, fim_ns=None):
     """Posições do GNSS do bag (sensor_msgs/NavSatFix, parte 2): [(t_ns, latitude, longitude)], por ordem,
-    só as com fix (status >= 0) e valores válidos. t_ns é o instante da mensagem no bag (o mesmo relógio
-    das imagens). [] se o bag não tiver GNSS."""
+    só as com fix (status >= 0) e valores válidos. Prefere /localizacao/eskf3d (ESKF 3D do G07), depois
+    /novatel/oem7/fix, depois /fix. [] se o bag não tiver GNSS."""
     import math
     from . import outros_sensores
     topicos = topicos_do_tipo(caminho, outros_sensores.TIPO_GNSS, indice_ok)
     if not topicos:
         return []
+    ordem = (outros_sensores.TOPICO_G07_FIX, outros_sensores.TOPICO_G07_FIX_BRUTO, "/fix")
+    escolhido = next((t for t in ordem if t in topicos), topicos[0])
     res = []
-    for m in ler_mensagens(caminho, topicos[:1], indice_ok, inicio_ns, fim_ns):
+    for m in ler_mensagens(caminho, [escolhido], indice_ok, inicio_ns, fim_ns):
         g = m.ros_msg
         try:
             if int(g.status.status) < 0 or not (math.isfinite(g.latitude) and math.isfinite(g.longitude)):

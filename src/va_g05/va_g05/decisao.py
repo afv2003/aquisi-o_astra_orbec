@@ -22,6 +22,7 @@ from . import aviso_colisao
 from . import aviso_faixa
 from . import aviso_saida_faixa
 from . import aviso_ultrapassagem
+from . import estado_veiculo
 from . import estrada_local
 from . import grelha_local
 from . import lidar_frontal
@@ -39,6 +40,8 @@ class DecisaoLocal:
         self.p_seguimento = dict(montagem.get("seguimento") or {})
         self.p_lidar = lidar_frontal.parametros(montagem)
         self.p_ultrapassagem = aviso_ultrapassagem.parametros(montagem)
+        self.estado_carro = estado_veiculo.EstadoVeiculo(montagem)
+        self.p_estado = self.estado_carro.p
         # sincroniza limites frontais de colisão se configurados na secção lidar_frontal
         for k in ("x_perto_frente", "x_frente_max"):
             if k in self.p_lidar:
@@ -135,6 +138,18 @@ class DecisaoLocal:
         self._lidar_estrada = (pts_xy, t_ns)
         self._atualizar_camada_lidar(t_ns)
 
+    def atualizar_odometria(self, vx, vy, yaw, x, y, t_ns, fonte="eskf3d"):
+        """Odometria do G07 (/localizacao/eskf3d/odom ou /novatel/oem7/odom ou /odom)."""
+        self.estado_carro.atualizar_odometria(vx, vy, yaw, x, y, t_ns, fonte=fonte)
+
+    def atualizar_direcao(self, steering_rad, t_ns):
+        """Ângulo real das rodas do G07 (/can/steering_angle, em radianos, + esquerda)."""
+        self.estado_carro.atualizar_direcao(steering_rad, t_ns)
+
+    def atualizar_gnss(self, lat, lon, sigma_m, t_ns, fonte="eskf3d"):
+        """Posição GNSS do G07 (/localizacao/eskf3d ou /novatel/oem7/fix ou /fix)."""
+        self.estado_carro.atualizar_gnss(lat, lon, sigma_m, t_ns, fonte=fonte)
+
     def atualizar(self, cam, k, largura_img, altura_img, t_ns, mascara_estrada, caixas, linhas_img, imagem=None):
         """Uma imagem processada da câmara cam (k: intrínsecos da imagem das deteções). imagem: a imagem das
         deteções, sem desenhos (BGR ou cinzento), para o tipo da linha (contínua / tracejada); None = sem
@@ -174,9 +189,10 @@ class DecisaoLocal:
         objetos_f_colisao = [{k_: v_ for k_, v_ in o.items() if k_ != "cantos"}
                              for o in lidar_frontal.confirmados(objetos_lidar_f, ignorar_low=ignorar_low)]
         veiculos = g.veiculos(t_ns)
+        ec = self.estado_carro.resumo(t_ns)
         # as câmaras laterais do G05 mantêm o papel principal na mudança de faixa (trás / ângulo morto / linhas)
         faixa = aviso_faixa.avaliar(g, atual, veiculos, self.p_faixa, faixas, objetos_cam, t_ns,
-                                    self.memoria_faixa)
+                                    self.memoria_faixa, estado_carro=ec, p_estado=self.p_estado)
         # tipo da linha da própria faixa do lado desta câmara (só com linha do CLRNet desse lado)
         interior = self.faixas._recente((lado, "interior"), t_ns) if lado in aviso_faixa.LADOS else None
         if imagem is not None and interior is not None and (faixas.get(lado) or {}).get("modo") == "linhas":
@@ -190,15 +206,16 @@ class DecisaoLocal:
         aviso_faixa.juntar_tipo(faixa, {l: self.tipos.tipo(l, t_ns) for l in aviso_faixa.LADOS},
                                 {l: self.tipos.idade(l, t_ns) for l in aviso_faixa.LADOS})
         # linhas e, sem elas, a berma (grelha) e a estrada da parte 2
-        saida = self.saida.avaliar(self.faixas, t_ns, faixa, estrada, g, atual, veiculos)
+        saida = self.saida.avaliar(self.faixas, t_ns, faixa, estrada, g, atual, veiculos,
+                                   estado_carro=ec, p_estado=self.p_estado)
         colisao = aviso_colisao.avaliar(objetos_cam + objetos_f_colisao, faixas, self.p_colisao, self.p_faixa,
-                                        g.carro, self.alturas)
+                                        g.carro, self.alturas, estado_carro=ec, p_estado=self.p_estado)
         camada_lidar = g.camada_recente("lidar_frontal", t_ns)
         ultrapassagem = aviso_ultrapassagem.avaliar(
             g, camada_lidar, objetos_lidar_f, faixas, faixa, self.p_ultrapassagem, self.p_faixa,
-            self.p_lidar, g.carro)
+            self.p_lidar, g.carro, estado_carro=ec)
         return {"grelha": atual, "faixas": faixas, "faixa": faixa, "saida": saida, "colisao": colisao,
-                "ultrapassagem": ultrapassagem, "linhas_chao": linhas,
+                "ultrapassagem": ultrapassagem, "estado_veiculo": ec, "linhas_chao": linhas,
                 "geos": {c: v for c, v in self.geos.items() if c in linhas}, "estrada": estrada,
                 "objetos_lidar_frontal": lidar_frontal.confirmados(objetos_lidar_f, ignorar_low=False)}
 
