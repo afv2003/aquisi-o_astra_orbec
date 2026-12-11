@@ -18,7 +18,7 @@
 |---|---|---|---|
 | `usb_cam` × 2 (`driver_camara5`, `driver_camara8`, perfil `sensor`) | driver do ROS | — | `/camara<N>/image_raw`, `/camara<N>/image_raw/compressed` |
 | `reprodutor` (perfil `reproduzir`, em vez dos drivers) | `src/va_g05/va_g05/reprodutor.py` | `/processamento/estado_camaras`, `/processamento/comando` | `/camara<N>/image_raw` (as imagens de um bag), `/processamento/reproducao` |
-| `percecao` (perfis `sensor`, `reproduzir`) | `src/va_g05/va_g05/processar_tempo_real.py` (+ `decisao.py`, `grelha_local.py`, `aviso_*.py`, `objetos.py`, `linhas.py`, `estrada.py`, `estrada_local.py`, `lidar_traseiro.py`, `outros_sensores.py`) | `/camara<N>/image_raw` (e `/compressed`, para gravar), `/processamento/comando`, saídas do planeador; parte 2, se existirem: `/estrada/centro` (avisos), `/percecao/classificacao`, `/percecao/obstaculos`, `/percecao/estrada` (LiDAR traseiro G04: grelha e avisos), `/fix`, `/odom`, `/tf` (gravados) | `/g05/grelha_local`, `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao`, `/tf_static`, `/camara<N>/processamento/dados_deteccoes`, `/processamento/painel`, `/processamento/estado_camaras`; grava os trechos em `data/` |
+| `percecao` (perfis `sensor`, `reproduzir`) | `src/va_g05/va_g05/processar_tempo_real.py` (+ `decisao.py`, `grelha_local.py`, `aviso_*.py`, `objetos.py`, `linhas.py`, `estrada.py`, `estrada_local.py`, `lidar_frontal.py`, `outros_sensores.py`) | `/camara<N>/image_raw` (e `/compressed`, para gravar), `/processamento/comando`, saídas do planeador; parte 2, se existirem: `/estrada/centro` (avisos), `/g01/estrada`, `/g01/obstaculos`, `/g01/caixas_obstaculos`, `/g01/limites_estrada`, `/g01/estado` (LiDAR frontal G01: grelha, colisão e ultrapassagem), `/fix`, `/odom`, `/tf` (gravados) | `/g05/grelha_local`, `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao`, `/g05/aviso_ultrapassagem`, `/tf_static`, `/camara<N>/processamento/dados_deteccoes`, `/processamento/painel`, `/processamento/estado_camaras`; grava os trechos em `data/` |
 | `planeador` (comum; perfis `sensor`, `reproduzir`, `planeamento`) | `src/va_planeamento/va_planeamento/local_astar.py` | `/g05/grelha_local` | `/g05/caminho_local`, `/g05/estado`, `/g05/zona_proibida` |
 | `visualizador` (perfil `visualizador`) | `src/va_g05/va_g05/visualizador.py` | as imagens, as deteções, a grelha, os avisos, o painel, o planeador | a janela; `/processamento/comando` (teclas); `/camara<N>/processamento/imagem_anotada` |
 | `gravador`, `foxglove`, `rviz` (perfis `gravar`, `foxglove`, `rviz`) | `ros2 bag record`, `foxglove_bridge`, `rviz2` | os resultados | `data/g05_resultados_<data_hora>/`, `ws://localhost:8765`, a janela do RViz |
@@ -44,13 +44,13 @@ câmaras 5 e 8 ─▶ usb_cam ─▶ /camara<N>/image_raw ─▶ percecao ─▶
 | `/camara5/image_raw`, `/camara8/image_raw` | `sensor_msgs/Image` (cor, 640×480) | `camara5`, `camara8` | 30 Hz | reliable, volatile, keep last 10 (`usb_cam`); a perceção subscreve em *sensor data* (best effort) |
 | `/camara<N>/image_raw/compressed` | `sensor_msgs/CompressedImage` (JPEG, qualidade 95) | `camara<N>` | 30 Hz | reliable, keep last 10 |
 | `/camara<N>/processamento/dados_deteccoes` | `std_msgs/String` (JSON, com `stamp_ns` da imagem) | — (coordenadas na imagem da câmara) | uma por imagem processada (na reprodução medida, ~1,7–1,8 Hz por câmara em CPU e ~11,7–12,7 Hz em GPU, com duas câmaras; Resultados) | reliable, keep last 10 |
-| `/g05/grelha_local` | `nav_msgs/OccupancyGrid` (0,2 m; x −30 a 10 m, y −10 a 10 m) | `base_link` | uma por imagem processada | reliable, keep last 10 |
-| `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao` | `std_msgs/String` (JSON, com `stamp_ns`) | — (posições no `base_link`) | uma por imagem processada | reliable, keep last 10 |
+| `/g05/grelha_local` | `nav_msgs/OccupancyGrid` (0,2 m; x −30 a 20 m, y −10 a 10 m) | `base_link` | uma por imagem processada | reliable, keep last 10 |
+| `/g05/aviso_faixa`, `/g05/aviso_saida_faixa`, `/g05/aviso_colisao`, `/g05/aviso_ultrapassagem` | `std_msgs/String` (JSON, com `stamp_ns`) | — (posições no `base_link`) | uma por imagem processada | reliable, keep last 10 |
 | `/tf_static` | `tf2_msgs/TFMessage` | `base_link` → `camara<N>_link` → `camara<N>` | uma vez, no arranque | transient local |
 | `/g05/caminho_local`, `/g05/estado`, `/g05/zona_proibida` | `nav_msgs/Path`, `std_msgs/String`, `nav_msgs/OccupancyGrid` | `base_link` | 5 Hz (planeador comum) | reliable, keep last 10 |
 | `/processamento/estado_camaras` | `std_msgs/String` (JSON) | — | a cada mudança (tecla **D**) | transient local, keep last 1 |
 | `/processamento/painel`, `/processamento/comando` | `std_msgs/String` | — | por imagem processada / a pedido | reliable, keep last 10 |
-| **Parte 2 (de outros grupos; gravados nos trechos, se existirem, 3.15):** `/estrada/centro`, `/fix`, `/odom`, `/tf`, `/percecao/classificacao`, `/percecao/obstaculos`, `/percecao/estrada` | `nav_msgs/Path`, `sensor_msgs/NavSatFix`, `nav_msgs/Odometry`, `tf2_msgs/TFMessage`, `std_msgs/String`, `sensor_msgs/PointCloud2` | `base_link` (estrada), `base_footprint` (G04, transformado para `base_link`), os do publicador | os do publicador | a perceção subscreve em best effort, keep last 100 |
+| **Parte 2 (de outros grupos; gravados nos trechos, se existirem, 3.15):** `/estrada/centro`, `/fix`, `/odom`, `/tf`, `/g01/estrada`, `/g01/obstaculos`, `/g01/caixas_obstaculos`, `/g01/limites_estrada`, `/g01/estado` | `nav_msgs/Path`, `sensor_msgs/NavSatFix`, `nav_msgs/Odometry`, `tf2_msgs/TFMessage`, `sensor_msgs/PointCloud2`, `visualization_msgs/MarkerArray`, `std_msgs/String` | `base_link` (estrada e G01), os do publicador | os do publicador | a perceção subscreve em best effort, keep last 100 |
 
 O bag reproduz-se com o perfil `reproduzir` (`bash scripts/online.sh --bag <bag.mcap>`, 3.11): os mesmos nós correm sem alterações, sem câmaras.
 
@@ -328,7 +328,7 @@ docker compose run --rm --no-deps planeador python3 -m pytest -q /ws/src
 * `src/va_g05/test/test_gravacao.py`: gravação MCAP, carimbos da sessão de origem, grelha e avisos;
 * `src/va_g05/test/test_relogio.py`: a medição da hora (3.12) com servidores NTP falsos;
 * `src/va_g05/test/test_estrada.py` (parte 2): os avisos numa curva, com e sem a estrada (Frenet), a saída de faixa pela estrada e o GNSS gravado e lido de um bag;
-* `src/va_g05/test/test_lidar_traseiro.py` (parte 2): leitura de `PointCloud2` e JSON do G04, transformação `base_footprint` → `base_link`, seguimento/TTC medido, filtro de confirmação contra falsos positivos isolados (`min_frames_confirmacao`), fusão câmaras + LiDAR na grelha e nos avisos, e gravação MCAP;
+* `src/va_g05/test/test_lidar_frontal.py` (parte 2): leitura de `PointCloud2` e `MarkerArray` do G01, seguimento/TTC frontal medido com filtro `min_frames_confirmacao`, fusão na grelha local (`x` até +20 m), colisão frontal, decisão de ultrapassagem (`aviso_ultrapassagem.py` combinando G01 + câmaras G05) e gravação MCAP;
 * `src/va_manobras/test`: o pacote comum da aula 11.
 
 No `venv`: `pip install pytest` e `python -m pytest -q src/va_g05/test`. Os testes confirmam que uma alteração não estragou a grelha, os avisos ou os modelos; os resultados medem-se com dados reais (4.11, 3.13). O `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` (`Dockerfile`) evita os plugins de testes do ROS, que o `venv` da imagem não vê.
@@ -729,7 +729,7 @@ Na parte 2, os outros grupos publicam na mesma rede (mesmo `ROS_DOMAIN_ID` e rel
 * Ficam no bag da sessão, **nos trechos**, tal como chegam (`Outro sensor a chegar: /fix (NavSatFix)` no terminal). Na reprodução (3.11) são publicados outra vez; no offline, a estrada entra nos avisos e o GNSS no mapa.
 * **Outros nomes:** `OUTROS_SENSORES` no `.env` (ou antes do `scripts/online.sh`), por exemplo `OUTROS_SENSORES="/gnss/fix=sensor_msgs/msg/NavSatFix /odom /estrada/centro"`; `nenhum` desliga.
 * Sem esses tópicos, tudo funciona como na parte 1. Com `--gravar` (3.13), o `ros2 bag record` grava-os também.
-* **LiDAR traseiro do G04 (`VA-2026-2027/G04_LiDAR_Traseiro`):** subscrito e gravado por omissão via `LIDAR_TRASEIRO` (`/percecao/classificacao`, `/percecao/obstaculos`, `/percecao/estrada`), com fusão na grelha local e nos avisos (as câmaras laterais mantêm o papel principal na área circulável, `LIVRE`/`SEM_FAIXA` e tipo de linha; objetos só-LiDAR exigem `min_frames_confirmacao: 3` frames seguidos, ou confirmação imediata no 1.º frame quando associados a uma câmara) e overlay leve em `compose.lidar_traseiro.yaml` (`--lidar-traseiro` / `--lidar-driver` no `scripts/online.sh`) — guia completo em [docs/integracao_lidar_traseiro.md](docs/integracao_lidar_traseiro.md).
+* **LiDAR 3D frontal do G01 (`VA-2026-2027/G01_LiDAR_3D_Frontal`):** subscrito e gravado por omissão via `LIDAR_FRONTAL` (`/g01/estrada`, `/g01/obstaculos`, `/g01/caixas_obstaculos`, `/g01/limites_estrada`, `/g01/estado`), no mesmo `base_link` do G05. Enche a metade frontal da grelha (`/g05/grelha_local`, `x` até +20 m para o planeador A\*), alimenta a colisão frontal e combina com as câmaras laterais do G05 (faixa livre atrás/ângulo morto + linha contínua/tracejada) no aviso **`/g05/aviso_ultrapassagem`**. Overlay Docker leve em `compose.lidar_frontal.yaml` (`--lidar-frontal` / `--lidar-driver` no `scripts/online.sh`) — guia completo em [docs/integracao_lidar_frontal.md](docs/integracao_lidar_frontal.md).
 
 ### 3.16 Estrada e manobra em simulação (aula 11)
 O pacote comum `src/va_manobras` (sem alterações) traz a estrada como referência (coordenadas de Frenet), a ocupação da faixa (`faixa_livre`), uma manobra de exemplo (`seguir` o carro da frente) e um simulador 2D. Corre-se com o perfil `manobra`:
@@ -1357,7 +1357,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 
 **No código:** o `decisao.DecisaoLocal` passa a receber também essas medições (um `atualizar_lidar(pontos ou objetos, t_ns)` e o estado do carro: velocidade, taxa de viragem, pisca); os avisos ficam iguais por fora (os mesmos tópicos e estados), com valores melhores.
 
-**Já feito:** a estrada entra nos três avisos em Frenet (`DecisaoLocal.atualizar_estrada`), o GNSS, a odometria e o TF do carro são gravados, reproduzidos e lidos (3.15), e o **LiDAR traseiro do G04** (`lidar_traseiro.py`, [docs/integracao_lidar_traseiro.md](docs/integracao_lidar_traseiro.md)) entra na grelha local, no seguimento/TTC medido e na fusão de objetos dos avisos (com filtro `min_frames_confirmacao` para rejeitar falsos positivos isolados quando não confirmados pelas câmaras). **Por fazer:** estado do carro (velocidade, pisca) e sensores frontais.
+**Já feito:** a estrada entra nos três avisos em Frenet (`DecisaoLocal.atualizar_estrada`), o GNSS, a odometria e o TF do carro são gravados, reproduzidos e lidos (3.15), e o **LiDAR 3D frontal do G01** (`lidar_frontal.py` + `aviso_ultrapassagem.py`, [docs/integracao_lidar_frontal.md](docs/integracao_lidar_frontal.md)) enche a parte frontal da grelha (`/g05/grelha_local`), mede o TTC frontal e combina com as câmaras laterais do G05 para decidir ultrapassagens (`/g05/aviso_ultrapassagem`). **Por fazer:** estado do carro (velocidade, pisca) e GNSS/odometria na decisão.
 
 ---
 
@@ -1391,7 +1391,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 | Comando | Opções |
 |---|---|
 | `docker compose build` (3.6) | — (de novo depois de mudar o código, a configuração ou os modelos) |
-| `bash scripts/online.sh` (3.6) | ao vivo: `5 8`, `8 5`, `5`, `8`; `--bag <.mcap>` (3.11); `-i` / `--sem-interface`; `--rviz`, `--foxglove`, `--gravar` (3.13); `--lidar-traseiro`, `--lidar-driver` (`docs/integracao_lidar_traseiro.md`); `--sem-correcao`; ao vivo: `--percurso <nome>`, `--registar-tudo`, `--sem-processamento`; em reprodução: `--taxa X`, `--trechos "a-b,..."`, `--camara N`, `--sem-gravar`; `-h` |
+| `bash scripts/online.sh` (3.6) | ao vivo: `5 8`, `8 5`, `5`, `8`; `--bag <.mcap>` (3.11); `-i` / `--sem-interface`; `--rviz`, `--foxglove`, `--gravar` (3.13); `--lidar-frontal`, `--lidar-driver` (`docs/integracao_lidar_frontal.md`); `--sem-correcao`; ao vivo: `--percurso <nome>`, `--registar-tudo`, `--sem-processamento`; em reprodução: `--taxa X`, `--trechos "a-b,..."`, `--camara N`, `--sem-gravar`; `-h` |
 | | variáveis antes do comando: `USAR_GPU=0` (força CPU), `DEVS_VIDEO="/dev/videoA /dev/videoB"` (`/dev/video2 /dev/video4`), `IGNORAR_RELOGIO=1`, `SERVIDOR_NTP=<servidor>` (`pool.ntp.org`), `CUDA_MEMORIA_REDUZIDA=1` (3.14) |
 | `bash scripts/trecho.sh`, `bash scripts/alternar_camara.sh` (3.7) | noutro terminal, com o `online.sh` a correr: trecho; câmara da direita |
 | `docker compose run --rm --no-deps visualizador resumo_online /data/<sessão>` (3.8) | — |
@@ -1401,7 +1401,7 @@ As câmaras dizem **o quê** e **em que faixa**, mas não medem distâncias nem 
 | `python tools/figura_manobra.py <pasta do bag> --grupo g05` (3.16, `venv`) | `--instante S` |
 | `python tools/rota_de_bag.py <bag> --saida data/rota_<percurso>.csv` (3.16, `venv`) | `--topico /odom` (omissão) ou `/fix`; `--passo` (1 m) |
 
-**`.env`:** `GRUPO` (`g05`), `ROS_DOMAIN_ID` (42), `ONNX_PKG` (`onnxruntime`; GPU: 3.3), `CAMARAS` (`5 8`), `DEV_CAMARA5` / `DEV_CAMARA8` (`/dev/video2`, `/dev/video4`), `DADOS` (`./data`, 1.6), `BAG` (`--profile reproduzir` sem o script), `OUTROS_SENSORES` (parte 2: vazio = `/fix /odom /tf /estrada/centro`, 3.15), `LIDAR_TRASEIRO` (vazio = `/percecao/classificacao /percecao/obstaculos /percecao/estrada`) e `G04_DIR` (`../G04_LiDAR_Traseiro`).
+**`.env`:** `GRUPO` (`g05`), `ROS_DOMAIN_ID` (42), `ONNX_PKG` (`onnxruntime`; GPU: 3.3), `CAMARAS` (`5 8`), `DEV_CAMARA5` / `DEV_CAMARA8` (`/dev/video2`, `/dev/video4`), `DADOS` (`./data`, 1.6), `BAG` (`--profile reproduzir` sem o script), `OUTROS_SENSORES` (parte 2: vazio = `/fix /odom /tf /estrada/centro`, 3.15), `LIDAR_FRONTAL` (vazio = `/g01/estrada /g01/obstaculos /g01/caixas_obstaculos /g01/limites_estrada /g01/estado`) e `G01_DIR` (`../G01_LiDAR_3D_Frontal`).
 
 ### 6.2 Teclas
 

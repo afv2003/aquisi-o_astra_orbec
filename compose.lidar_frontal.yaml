@@ -1,0 +1,75 @@
+# Overlay opcional para correr o LiDAR 3D frontal do G01 (VA-2026-2027/G01_LiDAR_3D_Frontal) junto com o G05,
+# sem copiar o código do G01 para este repositório e sem duplicar RViz/Foxglove no disco.
+#
+# Pré-requisito: clonar o repositório do G01 ao lado deste (ou definir G01_DIR no .env):
+#   git clone --depth 1 https://github.com/VA-2026-2027/G01_LiDAR_3D_Frontal.git ../G01_LiDAR_3D_Frontal
+#
+# Construir a imagem leve (partilha ros:jazzy-ros-base com o G05):
+#   docker compose -f compose.yaml -f compose.lidar_frontal.yaml --profile lidar_frontal build
+#
+# Exemplos de utilização:
+#   1) Perceção do G01 + driver Velodyne + G05 ao vivo (Ethernet 192.168.0.100 -> sensor 192.168.0.203):
+#      bash scripts/online.sh 5 8 --lidar-frontal --lidar-driver --rviz
+#   2) Só perceção do G01 (quando /velodyne_points já vem da rede ou de um bag):
+#      bash scripts/online.sh 5 8 --lidar-frontal --rviz
+#   3) Reproduzir um bag do G01 (G01_BAG dentro de DADOS):
+#      G01_BAG=g01_resultados_... docker compose -f compose.yaml -f compose.lidar_frontal.yaml \
+#          --profile lidar_frontal --profile lidar_frontal_bag up
+
+x-g01: &g01
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.g01-leve
+    args:
+      BASE_IMAGE: ${BASE_IMAGE:-ros:jazzy-ros-base}
+      COM_VELODYNE: ${G01_COM_VELODYNE:-1}
+  image: va/g01-lidar-leve:latest
+  network_mode: host
+  ipc: host
+  stop_signal: SIGINT
+  environment: &g01-env
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+    RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+  volumes:
+    - ${G01_DIR:-../G01_LiDAR_3D_Frontal}/src:/ws/src:ro
+    - ${DADOS:-./data}:/data:ro
+
+services:
+  # Perceção frontal do G01: /velodyne_points -> /g01/estrada, /g01/obstaculos, /g01/caixas_obstaculos,
+  # /g01/limites_estrada, /g01/estado e /tf_static (base_link -> velodyne)
+  g01_percecao:
+    <<: *g01
+    profiles: [lidar_frontal]
+    command: >
+      python3 -c "from va_g01.nodes.perception_node import main; main()"
+      --ros-args -r __ns:=/g01
+      --params-file /ws/src/va_g01/config/params.yaml
+
+  # Driver ao vivo do Velodyne VLP-16 frontal (IP do sensor no G01: 192.168.0.203, porta 2368)
+  g01_driver:
+    <<: *g01
+    profiles: [lidar_frontal_driver]
+    command: >
+      ros2 run velodyne_driver velodyne_driver_node --ros-args
+      -p frame_id:=velodyne
+      -p device_ip:=${VELODYNE_IP:-192.168.0.203}
+      -p port:=${VELODYNE_PORT:-2368}
+      -p model:=VLP16
+
+  # Conversão /velodyne_packets -> /velodyne_points (necessária ao vivo e nos bags do G01)
+  g01_pointcloud:
+    <<: *g01
+    profiles: [lidar_frontal_driver, lidar_frontal_bag]
+    command: >
+      ros2 run velodyne_pointcloud velodyne_transform_node --ros-args
+      -p model:=VLP16
+      -p calibration:=/opt/ros/jazzy/share/velodyne_pointcloud/params/VLP16db.yaml
+
+  # Reprodução opcional de um bag do G01 (em ${DADOS}/${G01_BAG})
+  g01_bag_play:
+    <<: *g01
+    profiles: [lidar_frontal_bag]
+    command: >
+      ros2 bag play /data/${G01_BAG:-indicar_G01_BAG}
+      --topics /velodyne_packets /velodyne_points /tf /tf_static
+      --rate ${TAXA:-1}

@@ -46,26 +46,48 @@ DEFINICAO_POINTCLOUD2 = ("std_msgs/Header header\nuint32 height\nuint32 width\ns
                            "uint8 INT32=5\nuint8 UINT32=6\nuint8 FLOAT32=7\nuint8 FLOAT64=8\n"
                            "string name\nuint32 offset\nuint8 datatype\nuint32 count\n")
 
+DEFINICAO_MARKER_ARRAY = (
+    "visualization_msgs/Marker[] markers\n" + _SEP
+    + "MSG: visualization_msgs/Marker\nstd_msgs/Header header\nstring ns\nint32 id\nint32 type\nint32 action\n"
+      "geometry_msgs/Pose pose\ngeometry_msgs/Vector3 scale\nstd_msgs/ColorRGBA color\n"
+      "builtin_interfaces/Duration lifetime\nbool frame_locked\ngeometry_msgs/Point[] points\n"
+      "std_msgs/ColorRGBA[] colors\nstring texture_resource\nsensor_msgs/CompressedImage texture\n"
+      "visualization_msgs/UVCoordinate[] uv_coordinates\nstring text\nstring mesh_resource\n"
+      "visualization_msgs/MeshFile mesh_file\nbool mesh_use_embedded_materials\n" + _SEP
+    + _HEADER + _SEP + _POSE + _SEP
+    + "MSG: geometry_msgs/Vector3\nfloat64 x\nfloat64 y\nfloat64 z\n" + _SEP
+    + "MSG: std_msgs/ColorRGBA\nfloat32 r\nfloat32 g\nfloat32 b\nfloat32 a\n" + _SEP
+    + "MSG: builtin_interfaces/Duration\nint32 sec\nuint32 nanosec\n" + _SEP
+    + "MSG: sensor_msgs/CompressedImage\nstd_msgs/Header header\nstring format\nuint8[] data\n" + _SEP
+    + "MSG: visualization_msgs/UVCoordinate\nfloat32 u\nfloat32 v\n" + _SEP
+    + "MSG: visualization_msgs/MeshFile\nstring filename\nuint8[] data\n"
+)
+
 # tipos que se sabem gravar (definição da mensagem para o MCAP)
 DEFINICOES = {"sensor_msgs/msg/NavSatFix": DEFINICAO_NAVSATFIX,
               "nav_msgs/msg/Odometry": DEFINICAO_ODOMETRIA,
               "tf2_msgs/msg/TFMessage": gravacao_online.DEFINICAO_TF,
               "nav_msgs/msg/Path": gravacao_online.DEFINICAO_CAMINHO,
               "sensor_msgs/msg/PointCloud2": DEFINICAO_POINTCLOUD2,
+              "visualization_msgs/msg/MarkerArray": DEFINICAO_MARKER_ARRAY,
               "std_msgs/msg/String": gravacao_online.DEFINICAO_STRING}
 TOPICO_ESTRADA = "/estrada/centro"
 TIPO_GNSS = "sensor_msgs/msg/NavSatFix"
 POR_OMISSAO = {"/fix": TIPO_GNSS, "/odom": "nav_msgs/msg/Odometry", "/tf": "tf2_msgs/msg/TFMessage",
                TOPICO_ESTRADA: "nav_msgs/msg/Path"}
 
-# LiDAR traseiro (G04 - Velodyne VLP-16; VA-2026-2027/G04_LiDAR_Traseiro)
-TOPICO_LIDAR_CLASSIFICACAO = "/percecao/classificacao"
-TOPICO_LIDAR_OBSTACULOS = "/percecao/obstaculos"
-TOPICO_LIDAR_ESTRADA = "/percecao/estrada"
-LIDAR_POR_OMISSAO = {
-    TOPICO_LIDAR_CLASSIFICACAO: "std_msgs/msg/String",
-    TOPICO_LIDAR_OBSTACULOS: "sensor_msgs/msg/PointCloud2",
-    TOPICO_LIDAR_ESTRADA: "sensor_msgs/msg/PointCloud2",
+# LiDAR 3D frontal (G01 - Velodyne VLP-16; VA-2026-2027/G01_LiDAR_3D_Frontal)
+TOPICO_LIDAR_FRONTAL_ESTRADA = "/g01/estrada"
+TOPICO_LIDAR_FRONTAL_OBSTACULOS = "/g01/obstaculos"
+TOPICO_LIDAR_FRONTAL_CAIXAS = "/g01/caixas_obstaculos"
+TOPICO_LIDAR_FRONTAL_LIMITES = "/g01/limites_estrada"
+TOPICO_LIDAR_FRONTAL_ESTADO = "/g01/estado"
+LIDAR_FRONTAL_POR_OMISSAO = {
+    TOPICO_LIDAR_FRONTAL_ESTRADA: "sensor_msgs/msg/PointCloud2",
+    TOPICO_LIDAR_FRONTAL_OBSTACULOS: "sensor_msgs/msg/PointCloud2",
+    TOPICO_LIDAR_FRONTAL_CAIXAS: "visualization_msgs/msg/MarkerArray",
+    TOPICO_LIDAR_FRONTAL_LIMITES: "visualization_msgs/msg/MarkerArray",
+    TOPICO_LIDAR_FRONTAL_ESTADO: "std_msgs/msg/String",
 }
 
 
@@ -78,7 +100,7 @@ def _ler_lista(texto, omissao, nome_env):
     res = {}
     for item in texto.replace(",", " ").split():
         topico, _, tipo = item.partition("=")
-        tipo = tipo or omissao.get(topico) or POR_OMISSAO.get(topico) or LIDAR_POR_OMISSAO.get(topico)
+        tipo = tipo or omissao.get(topico) or POR_OMISSAO.get(topico) or LIDAR_FRONTAL_POR_OMISSAO.get(topico)
         if tipo in DEFINICOES:
             res[topico] = tipo
         else:
@@ -92,15 +114,15 @@ def configurados(texto=None):
     return _ler_lista(texto, POR_OMISSAO, "OUTROS_SENSORES")
 
 
-def lidar_configurados(texto=None):
-    """{tópico: tipo} do LiDAR traseiro (G04) a partir da variável LIDAR_TRASEIRO (vazia: /percecao/*)."""
-    return _ler_lista(texto, LIDAR_POR_OMISSAO, "LIDAR_TRASEIRO")
+def lidar_frontal_configurados(texto=None):
+    """{tópico: tipo} do LiDAR 3D frontal (G01) a partir da variável LIDAR_FRONTAL (vazia: /g01/*)."""
+    return _ler_lista(texto, LIDAR_FRONTAL_POR_OMISSAO, "LIDAR_FRONTAL")
 
 
 def todos_configurados(texto_outros=None, texto_lidar=None):
-    """Junta OUTROS_SENSORES e LIDAR_TRASEIRO (sem duplicar tópicos)."""
+    """Junta OUTROS_SENSORES e LIDAR_FRONTAL (sem duplicar tópicos)."""
     res = configurados(texto_outros)
-    res.update(lidar_configurados(texto_lidar))
+    res.update(lidar_frontal_configurados(texto_lidar))
     return res
 
 

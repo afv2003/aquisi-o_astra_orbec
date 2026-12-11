@@ -17,6 +17,7 @@ import numpy as np
 from . import aviso_colisao
 from . import aviso_faixa
 from . import aviso_saida_faixa
+from . import aviso_ultrapassagem
 from . import registo
 from . import visual
 
@@ -97,7 +98,8 @@ def _bgr_para_rgb(c):
     return (c[2], c[1], c[0])
 
 
-def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, largura=300):
+def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, largura=300,
+                  ultrapassagem=None):
     """Coluna com o estado dos avisos (texto com acentos, como o painel das câmaras): mudança de faixa,
     saída de faixa e colisão, de cada lado, e o estado do planeador A* (None = não corre)."""
     import cv2
@@ -155,9 +157,14 @@ def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, 
         item("Estado", aviso_colisao.texto(colisao), aviso_colisao.COR.get(colisao.get("estado"), (140, 140, 140)))
         objs = colisao.get("objetos", [])
         n = sum(1 for o in objs if o.get("ttc_s") is not None)
-        n_lidar = sum(1 for o in objs if "lidar" in str(o.get("fonte", "")))
-        extra_l = f" ({n_lidar} LiDAR)" if n_lidar else ""
-        linha(f"{len(objs)} objetos seguidos{extra_l}, {n} a aproximar-se", f_pq, (130, 136, 146))
+        n_f = sum(1 for o in objs if o.get("fonte") == "lidar_frontal")
+        extra_f = f" ({n_f} G01 frente)" if n_f else ""
+        linha(f"{len(objs)} objetos seguidos{extra_f}, {n} a aproximar-se", f_pq, (130, 136, 146))
+    if ultrapassagem and ultrapassagem.get("lidar_ativo"):
+        y += int(6 * esc)
+        linha("Ultrapassagem (G01 + G05)", f_sec, (156, 163, 175))
+        item("Decisão", aviso_ultrapassagem.texto(ultrapassagem),
+             aviso_ultrapassagem.COR.get(ultrapassagem.get("estado"), (140, 140, 140)))
     y += int(6 * esc)
     linha("Planeador A*", f_sec, (156, 163, 175))
     linha(planeador if planeador else "não corre (offline)" if planeador is None else "sem estado", f_txt)

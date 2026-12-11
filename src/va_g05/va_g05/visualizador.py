@@ -78,6 +78,7 @@ class Visualizador(Node):
         self.aviso = None
         self.saida = None
         self.colisao = None
+        self.ultrapassagem = None
         self.objetos_colisao = OrderedDict()                     # (câmara, stamp_ns) -> objetos
         self.planeador = None
         self.reproducao = {}
@@ -93,6 +94,7 @@ class Visualizador(Node):
         self.create_subscription(String, f"/{grupo}/aviso_faixa", self.cb_aviso, 10)
         self.create_subscription(String, f"/{grupo}/aviso_saida_faixa", self.cb_saida, 10)
         self.create_subscription(String, f"/{grupo}/aviso_colisao", self.cb_colisao, 10)
+        self.create_subscription(String, f"/{grupo}/aviso_ultrapassagem", self.cb_ultrapassagem, 10)
         self.create_subscription(String, f"/{grupo}/estado", self.cb_planeador, 10)
         try:
             from nav_msgs.msg import OccupancyGrid
@@ -139,6 +141,9 @@ class Visualizador(Node):
 
     def cb_saida(self, msg):
         self.saida = self._json(msg)
+
+    def cb_ultrapassagem(self, msg):
+        self.ultrapassagem = self._json(msg)
 
     def cb_colisao(self, msg):
         c = self._json(msg)
@@ -351,7 +356,8 @@ def main():
                                                      {c: v for c, v in geos.items() if c not in desligadas},
                                                      avisos, p_aviso, titulo, no.colisao)
                         quadro = painel.quadro_avisos(juntas.shape[0], avisos, no.saida, no.colisao,
-                                                      est[0] if est and time.time() - est[1] < 2.0 else "")
+                                                      est[0] if est and time.time() - est[1] < 2.0 else "",
+                                                      ultrapassagem=no.ultrapassagem)
                         juntas = visual.lado_a_lado([juntas, vista, quadro])
                 if juntas is not None:
                     if direita and not janela_ajustada and any(v is not None for v in ecra.values()):

@@ -114,11 +114,11 @@ Visualization Manager:
     - Alpha: 0.9
       Autocompute Intensity Bounds: true
       Class: rviz_default_plugins/PointCloud2
-      Color: 255; 100; 40
+      Color: 255; 110; 40
       Color Transformer: FlatColor
       Decay Time: 0
       Enabled: true
-      Name: LiDAR Obstáculos G04 (/percecao/obstaculos)
+      Name: LiDAR Frontal G01 Obstáculos (/g01/obstaculos)
       Size (m): 0.08
       Style: Flat Squares
       Topic:
@@ -126,17 +126,44 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /percecao/obstaculos
+        Value: /g01/obstaculos
       Value: true
-    - Class: rviz_default_plugins/MarkerArray
+    - Alpha: 0.5
+      Autocompute Intensity Bounds: true
+      Class: rviz_default_plugins/PointCloud2
+      Color: 70; 210; 120
+      Color Transformer: FlatColor
+      Decay Time: 0
       Enabled: true
-      Name: LiDAR Objetos G04 (/percecao/classificacao_markers)
+      Name: LiDAR Frontal G01 Estrada (/g01/estrada)
+      Size (m): 0.05
+      Style: Flat Squares
       Topic:
         Depth: 5
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-        Value: /percecao/classificacao_markers
+        Value: /g01/estrada
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: LiDAR Frontal G01 Caixas (/g01/caixas_obstaculos)
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /g01/caixas_obstaculos
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: LiDAR Frontal G01 Limites Estrada (/g01/limites_estrada)
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /g01/limites_estrada
       Value: true
   Enabled: true
   Global Options:

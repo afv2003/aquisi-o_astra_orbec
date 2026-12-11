@@ -34,7 +34,7 @@ services:
       TAXA: ${TAXA:-1}
       TRECHOS_REPRODUCAO: ${TRECHOS_REPRODUCAO:-}
       OUTROS_SENSORES: ${OUTROS_SENSORES:-}
-      LIDAR_TRASEIRO: ${LIDAR_TRASEIRO:-}
+      LIDAR_FRONTAL: ${LIDAR_FRONTAL:-}
     command: reprodutor /data/${BAG:-indicar_BAG}
 
   percecao:                   # em reprodução: processa as imagens do bag e grava como ao vivo (data/g05_reproducao_...)
@@ -50,7 +50,7 @@ services:
       GRAVAR_REPRODUCAO: ${GRAVAR_REPRODUCAO:-1}
       PASTA_REGISTO: /data
       OUTROS_SENSORES: ${OUTROS_SENSORES:-}
-      LIDAR_TRASEIRO: ${LIDAR_TRASEIRO:-}
+      LIDAR_FRONTAL: ${LIDAR_FRONTAL:-}
     profiles: [reproduzir]
     stop_grace_period: 30s
     command: percecao
@@ -115,10 +115,11 @@ services:
       /${GRUPO:-g05}/grelha_local /${GRUPO:-g05}/zona_proibida
       /${GRUPO:-g05}/caminho_local /${GRUPO:-g05}/estado
       /${GRUPO:-g05}/aviso_faixa /${GRUPO:-g05}/aviso_saida_faixa /${GRUPO:-g05}/aviso_colisao
+      /${GRUPO:-g05}/aviso_ultrapassagem
       /camara5/processamento/dados_deteccoes /camara8/processamento/dados_deteccoes
       /processamento/painel /processamento/estado_camaras
       /fix /odom /tf /cmd_vel /scan /estrada/centro /estrada/rota
-      /percecao/classificacao /percecao/obstaculos /percecao/estrada /percecao/classificacao_markers
+      /g01/estrada /g01/obstaculos /g01/caixas_obstaculos /g01/limites_estrada /g01/estado
       /sim/veiculos /sim/distancia_real /sim/desvio_lateral
       /${GRUPO:-g05}/distancia_livre /${GRUPO:-g05}/obstaculo /${GRUPO:-g05}/faixa
       /${GRUPO:-g05}/estado_manobra /${GRUPO:-g05}/objetivo'

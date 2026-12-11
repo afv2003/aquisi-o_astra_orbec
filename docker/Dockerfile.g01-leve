@@ -1,0 +1,42 @@
+# Imagem leve para correr o nó de perceção do G01 (VA-2026-2027/G01_LiDAR_3D_Frontal) junto com o G05.
+# Partilha a mesma imagem base (ros:jazzy-ros-base) com a imagem do G05 e omite rviz2 e foxglove-bridge
+# (que já existem na imagem do G05), poupando ~1,5 GB em discos com pouco espaço livre.
+#
+# Construção (com driver Velodyne incluído por omissão; sem driver para só reprodução: G01_COM_VELODYNE=0):
+#   docker compose -f compose.yaml -f compose.lidar_frontal.yaml --profile lidar_frontal build
+ARG BASE_IMAGE=ros:jazzy-ros-base
+FROM ${BASE_IMAGE}
+SHELL ["/bin/bash", "-c"]
+
+ARG COM_VELODYNE=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ros-jazzy-rosbag2-storage-mcap \
+        ros-jazzy-tf2-ros \
+        ros-jazzy-rclpy \
+        ros-jazzy-sensor-msgs \
+        ros-jazzy-sensor-msgs-py \
+        ros-jazzy-std-msgs \
+        ros-jazzy-geometry-msgs \
+        ros-jazzy-visualization-msgs \
+        python3-numpy \
+        python3-pip \
+    && if [ "$COM_VELODYNE" = "1" ]; then \
+        apt-get install -y --no-install-recommends ros-jazzy-velodyne; \
+    fi \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --no-cache-dir --break-system-packages --ignore-installed psutil \
+    && pip3 install --no-cache-dir --break-system-packages open3d-cpu
+
+WORKDIR /ws
+ENV PYTHONPATH="/ws/src/va_g01:${PYTHONPATH}"
+
+RUN printf '%s\n' \
+        '#!/bin/bash' \
+        'set -e' \
+        'source /opt/ros/jazzy/setup.bash' \
+        'exec "$@"' \
+        > /entrypoint.sh && chmod +x /entrypoint.sh
+
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["bash"]

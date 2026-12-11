@@ -31,9 +31,9 @@ velocidade do próprio carro para separar objetos parados de objetos em moviment
 from . import aviso_faixa
 
 POR_OMISSAO = {"ttc_aviso_s": 3.0, "ttc_perigo_s": 1.5, "x_perto_atras": -8.0, "x_tras_max": -30.0,
-               "fracao_grande": 0.45}
+               "x_perto_frente": 7.0, "x_frente_max": 20.0, "fracao_grande": 0.45}
 NIVEL = {"LIVRE": 0, "ATENCAO": 1, "AVISO": 2, "PERIGO": 3}
-ZONAS = ("atras", "esquerda", "direita")
+ZONAS = ("atras", "esquerda", "direita", "frente")
 
 
 def parametros(montagem):
@@ -42,22 +42,25 @@ def parametros(montagem):
     return p
 
 
-def zona(o, faixas, carro_tras, p, largura_faixa):
-    """Em que zona está o objeto (pela posição aproximada no chão)."""
+def zona(o, faixas, carro_tras, p, largura_faixa, carro_frente=3.0):
+    """Em que zona está o objeto (pela posição no chão: atrás, à frente pelo LiDAR G01, ou nas faixas ao lado)."""
     x, y = o.get("x"), o.get("y")
     if x is None:
         return "fora"
+    x_frente_max = float(p.get("x_frente_max", 20.0))
     estrada = next((f["estrada"] for f in faixas.values() if f and f.get("modo") == "estrada"
                     and f.get("estrada") is not None), None)
     if estrada is not None:                          # com a estrada: s e d de Frenet (também nas curvas)
         s, d = (float(v) for v in estrada.frenet(x, y))
-        if s < float(p["x_tras_max"]):
+        if s < float(p["x_tras_max"]) or s > x_frente_max:
             return "fora"
         for lado in ("esquerda", "direita"):
             if bool(aviso_faixa.na_faixa(faixas.get(lado), lado, x, y)):
                 return lado
+        if abs(d) <= largura_faixa / 2 and s >= float(carro_frente):
+            return "frente"
         return "atras" if abs(d) <= largura_faixa / 2 and s <= carro_tras else "fora"
-    if x < float(p["x_tras_max"]):
+    if x < float(p["x_tras_max"]) or x > x_frente_max:
         return "fora"
     for lado in ("esquerda", "direita"):
         if bool(aviso_faixa.na_faixa(faixas.get(lado), lado, x, y)):
@@ -66,6 +69,8 @@ def zona(o, faixas, carro_tras, p, largura_faixa):
     esq, dir_ = (faixas.get("esquerda") or {}).get("interior"), (faixas.get("direita") or {}).get("interior")
     y_esq = esq[0] + esq[1] * x if esq else largura_faixa / 2
     y_dir = dir_[0] + dir_[1] * x if dir_ else -largura_faixa / 2
+    if y_dir <= y <= y_esq and x >= float(carro_frente):
+        return "frente"
     if y_dir <= y <= y_esq and x <= carro_tras:
         return "atras"
     return "fora"
@@ -82,7 +87,7 @@ def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
     lista = []
     for o in objetos or []:
         o = dict(o)
-        z = zona(o, faixas, carro[0], p, float(p_faixa["largura_faixa"]))
+        z = zona(o, faixas, carro[0], p, float(p_faixa["largura_faixa"]), carro[1])
         ttc = o.get("ttc_s")
         nivel = "LIVRE"
         if z != "fora" and ttc is not None and ttc <= float(p["ttc_perigo_s"]):
@@ -95,6 +100,8 @@ def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
                 nivel, z = "PERIGO", "perto"
         elif z == "atras" and o.get("categoria") == "veiculo" and o["x"] >= float(p["x_perto_atras"]):
             nivel = "ATENCAO"
+        elif z == "frente" and o["x"] <= float(p.get("x_perto_frente", 7.0)):
+            nivel = "ATENCAO"
         o.update(zona=z, nivel=nivel)
         lista.append(o)
     pior = max(lista, key=lambda o: (NIVEL[o["nivel"]], -(o.get("ttc_s") or 99.0)), default=None)
@@ -104,17 +111,17 @@ def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
     if pior is not None and estado != "LIVRE":
         res["zona"] = pior["zona"]
         obj = {k: pior.get(k) for k in ("classe", "camara", "ttc_s", "x", "y", "id")}
-        for extra in ("fonte", "vx_m_s"):
+        for extra in ("fonte", "vx_m_s", "ameaca"):
             if pior.get(extra) is not None:
                 obj[extra] = pior[extra]
         res["objeto"] = obj
     return res
 
 
-NOME_ZONA = {"atras": "atrás", "esquerda": "à esquerda", "direita": "à direita", "perto": "muito perto",
-             "fora": "fora das faixas"}
-NOME_ZONA_ASCII = {"atras": "atras", "esquerda": "a esquerda", "direita": "a direita", "perto": "muito perto",
-                   "fora": "fora das faixas"}
+NOME_ZONA = {"atras": "atrás", "frente": "à frente", "esquerda": "à esquerda", "direita": "à direita",
+             "perto": "muito perto", "fora": "fora das faixas"}
+NOME_ZONA_ASCII = {"atras": "atras", "frente": "a frente", "esquerda": "a esquerda", "direita": "a direita",
+                   "perto": "muito perto", "fora": "fora das faixas"}
 
 
 def texto(info, ascii=False):
