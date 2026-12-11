@@ -25,6 +25,8 @@ uso() {
     echo "  --rviz              : abre também o RViz (TF das câmaras, grelha local, caminho do A*, imagens)"
     echo "  --foxglove          : lança também o foxglove_bridge (Foxglove Studio em ws://localhost:8765)"
     echo "  --gravar            : grava também os resultados (ros2 bag: grelha, avisos, caminho) em data/"
+    echo "  --lidar-traseiro    : arranca também a perceção + TF do G04 (compose.lidar_traseiro.yaml)"
+    echo "  --lidar-driver      : com --lidar-traseiro, arranca também o driver ao vivo do Velodyne VLP-16"
     echo "  --sem-correcao      : não corrige a distorção da lente (por omissão usa config/camera_astra_<N>.yaml)"
     echo "  ao vivo:"
     echo "  --percurso <nome>   : junta o nome do percurso ao da sessão (g05_camaras_<data_hora>_<nome>)"
@@ -62,6 +64,8 @@ export GRAVAR_REPRODUCAO=1
 RVIZ=0
 FOXGLOVE=0
 GRAVAR=0
+LIDAR_TRASEIRO_UP=0
+LIDAR_DRIVER_UP=0
 BAG_PEDIDO=""
 CAMARA_BAG=""
 PERCURSO=""
@@ -76,6 +80,8 @@ while [ $# -gt 0 ]; do
         --rviz) RVIZ=1 ;;
         --foxglove) FOXGLOVE=1 ;;
         --gravar) GRAVAR=1 ;;
+        --lidar-traseiro) LIDAR_TRASEIRO_UP=1 ;;
+        --lidar-driver) LIDAR_TRASEIRO_UP=1; LIDAR_DRIVER_UP=1 ;;
         --bag) [ $# -ge 2 ] || uso; BAG_PEDIDO="$2"; shift ;;
         --taxa) [ $# -ge 2 ] || uso; TAXA="$2"; shift ;;
         --trechos) [ $# -ge 2 ] || uso; TRECHOS_REPRODUCAO="$2"; shift ;;
@@ -97,6 +103,18 @@ export DADOS
 
 # --- Docker: CPU ou GPU NVIDIA (omissão: a GPU, se existir; forçar CPU com USAR_GPU=0) ---
 COMPOSE_FILES=(-f "$RAIZ/compose.yaml")
+if [ "$LIDAR_TRASEIRO_UP" = "1" ]; then
+    G04_DIR="$(valor_env G04_DIR ../G04_LiDAR_Traseiro)"
+    case "$G04_DIR" in /*) ;; *) G04_DIR="$RAIZ/$G04_DIR" ;; esac
+    if [ ! -d "$G04_DIR/src/lidar_traseiro" ]; then
+        echo "Erro: repositório do G04 não encontrado em '$G04_DIR'."
+        echo "  Clone-o com: git clone https://github.com/VA-2026-2027/G04_LiDAR_Traseiro.git ../G04_LiDAR_Traseiro"
+        echo "  ou defina G04_DIR no .env."
+        exit 1
+    fi
+    export G04_DIR
+    COMPOSE_FILES+=(-f "$RAIZ/compose.lidar_traseiro.yaml")
+fi
 ONNX_PKG="$(valor_env ONNX_PKG onnxruntime)"
 USAR_GPU="$(valor_env USAR_GPU auto)"
 export USAR_GPU
@@ -288,6 +306,22 @@ if [ "$GRAVAR" = "1" ]; then
         echo "Aviso: o gravador não arrancou."
     fi
 fi
+if [ "$LIDAR_TRASEIRO_UP" = "1" ]; then
+    if compose --profile lidar_traseiro up -d --no-deps g04_tf g04_segmentacao g04_classificacao; then
+        extras+=(g04_tf g04_segmentacao g04_classificacao)
+        echo "LiDAR traseiro (G04): TF, segmentação e classificação ativos ($G04_DIR)"
+    else
+        echo "Aviso: a perceção do G04 não arrancou (construiu a imagem com compose.lidar_traseiro.yaml?)."
+    fi
+    if [ "$LIDAR_DRIVER_UP" = "1" ]; then
+        if compose --profile lidar_traseiro_driver up -d --no-deps g04_velodyne_driver g04_velodyne_transform; then
+            extras+=(g04_velodyne_driver g04_velodyne_transform)
+            echo "LiDAR traseiro (G04): driver Velodyne VLP-16 ativo"
+        else
+            echo "Aviso: o driver do Velodyne não arrancou."
+        fi
+    fi
+fi
 
 # --abort-on-container-exit: ao terminar a perceção (tecla Q, fim do bag, Ctrl+C), pára os outros.
 # O Ctrl+C pára tudo da mesma forma (a perceção fecha o bag e grava o resumo); o script continua
@@ -297,8 +331,10 @@ compose "${perfis[@]}" up --abort-on-container-exit --no-deps "${servicos[@]}" |
 trap - INT
 if [ ${#extras[@]} -gt 0 ]; then
     # o gravador recebe o SIGINT do "stop" e fecha o bag antes de ser removido
-    compose --profile rviz --profile foxglove --profile gravar stop "${extras[@]}" >/dev/null 2>&1 || true
-    compose --profile rviz --profile foxglove --profile gravar rm -f "${extras[@]}" >/dev/null 2>&1 || true
+    extras_perfis=(--profile rviz --profile foxglove --profile gravar)
+    [ "$LIDAR_TRASEIRO_UP" = "1" ] && extras_perfis+=(--profile lidar_traseiro --profile lidar_traseiro_driver)
+    compose "${extras_perfis[@]}" stop "${extras[@]}" >/dev/null 2>&1 || true
+    compose "${extras_perfis[@]}" rm -f "${extras[@]}" >/dev/null 2>&1 || true
 fi
 
 echo

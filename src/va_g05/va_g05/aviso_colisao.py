@@ -103,7 +103,11 @@ def avaliar(objetos, faixas, p, p_faixa, carro, alturas_img=None):
            "zonas": {z: max((NIVEL[o["nivel"]] for o in lista if o["zona"] == z), default=0) for z in ZONAS}}
     if pior is not None and estado != "LIVRE":
         res["zona"] = pior["zona"]
-        res["objeto"] = {k: pior.get(k) for k in ("classe", "camara", "ttc_s", "x", "y", "id")}
+        obj = {k: pior.get(k) for k in ("classe", "camara", "ttc_s", "x", "y", "id")}
+        for extra in ("fonte", "vx_m_s"):
+            if pior.get(extra) is not None:
+                obj[extra] = pior[extra]
+        res["objeto"] = obj
     return res
 
 

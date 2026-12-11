@@ -165,3 +165,33 @@ seguimento:
   min_intervalo_s: 0.25   # s mínimos entre a primeira e a última amostra
   ttc_maximo_s: 8.0       # tempos até contacto maiores do que isto contam como "não se aproxima"
   margem_borda_px: 3      # caixas a menos disto da borda da imagem estão cortadas (não servem para o TTC)
+
+# LiDAR traseiro (parte 2, G04 - Velodyne VLP-16): fusão com as câmaras laterais.
+# No URDF do G04 (models/atlascar2_visual.urdf), o G04 publica em base_footprint (chão, centro do carro),
+# enquanto o eixo traseiro (rear_axle) está a x = -1,2375 m. Como o base_link do G05 tem origem no chão ao
+# centro do eixo traseiro, o desvio inicial de base_footprint -> base_link do G05 é offset_x = +1,2375 m.
+# Quando medirem as câmaras no carro ou afinarem o alinhamento num bag conjunto, basta ajustar estes valores.
+lidar_traseiro:
+  ativo: true
+  frame_origem: base_footprint    # frame publicado pelo G04 (/percecao/*)
+  offset_x: 1.2375                # m (x_g05 = x_g04 * cos - y_g04 * sin + offset_x)
+  offset_y: 0.0                   # m
+  offset_z: 0.0                   # m
+  offset_yaw_graus: 0.0           # graus (rotação em z, se houver desalinhamento angular)
+  validade_s: 0.8                 # s; dados do LiDAR mais antigos deixam de entrar na grelha e nos avisos
+  usar_nuvem_obstaculos: true     # /percecao/obstaculos -> OCUPADO na grelha local
+  usar_nuvem_estrada: true        # /percecao/estrada -> LIVRE na grelha local (onde desconhecido)
+  raio_ponto_m: 0.15              # m; raio à volta de cada ponto da nuvem na grelha (0 = só a célula)
+  # seguimento temporal dos objetos do LiDAR (o G04 classifica frame a frame, sem velocidade)
+  min_frames_confirmacao: 3       # frames seguidos para um objeto só-LiDAR entrar na grelha e nos avisos
+                                  # (evita falsos positivos isolados; se associado a uma câmara, conta logo)
+  dist_associacao_seguimento_m: 2.5   # m; distância máx. entre frames para manter o mesmo objeto
+  max_ausencia_s: 0.8             # s; objeto sem deteção é esquecido
+  janela_velocidade_s: 1.0        # s; janela de amostras para estimar a velocidade relativa
+  min_amostras_velocidade: 3
+  min_intervalo_velocidade_s: 0.2
+  vel_min_aproximacao_m_s: 0.4    # m/s; abaixo disto não conta como aproximação (ruído)
+  ttc_maximo_s: 8.0               # s; TTC acima disto conta como "não se aproxima"
+  # fusão objeto a objeto (câmaras + LiDAR) no plano XY do base_link
+  dist_fusao_x_m: 4.5             # m; tolerância longitudinal (posição das câmaras no chão é aproximada)
+  dist_fusao_y_m: 1.8             # m; tolerância lateral (tem de cair na mesma faixa)

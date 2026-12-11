@@ -23,6 +23,7 @@ from . import aviso_faixa
 from . import aviso_saida_faixa
 from . import estrada_local
 from . import grelha_local
+from . import lidar_traseiro
 from . import seguimento
 from . import tipo_linha
 
@@ -35,9 +36,14 @@ class DecisaoLocal:
         self.p_saida = aviso_saida_faixa.parametros(montagem)
         self.p_colisao = aviso_colisao.parametros(montagem)
         self.p_seguimento = dict(montagem.get("seguimento") or {})
+        self.p_lidar = lidar_traseiro.parametros(montagem)
         self.faixas = aviso_faixa.EstimadorFaixas(self.p_faixa)
         self.saida = aviso_saida_faixa.AvisoSaida(self.p_saida, self.grelha.carro, self.p_faixa["largura_faixa"])
         self.estrada = None         # EstradaLocal (parte 2: /estrada/centro), a mais recente
+        self.seguidor_lidar = lidar_traseiro.SeguidorLidar(self.p_lidar, self.grelha.carro)
+        self._lidar_objetos = None       # (objetos seguidos no base_link, stamp_ns)
+        self._lidar_obstaculos = None    # (pontos Nx2 no base_link, stamp_ns)
+        self._lidar_estrada = None       # (pontos Nx2 no base_link, stamp_ns)
         self.seguidores = {}
         self.linhas = {}            # câmara -> (linhas no chão, stamp_ns)
         self.objetos = {}           # câmara -> (objetos seguidos, stamp_ns)
@@ -67,16 +73,71 @@ class DecisaoLocal:
             return None
         return e
 
+    def _lidar_recente(self, item, t_ns):
+        if not self.p_lidar.get("ativo", True) or item is None:
+            return None
+        if abs(int(t_ns) - int(item[1])) / 1e9 > float(self.p_lidar["validade_s"]):
+            return None
+        return item[0]
+
+    def _atualizar_camada_lidar(self, t_ns, objetos_cam=None):
+        """Reconstrói a camada do LiDAR traseiro na grelha a partir dos dados recentes em t_ns.
+        Devolve (objetos_lidar_todos, objetos_lidar_confirmados_ou_associados)."""
+        objs = self._lidar_recente(self._lidar_objetos, t_ns)
+        obs = self._lidar_recente(self._lidar_obstaculos, t_ns)
+        est = self._lidar_recente(self._lidar_estrada, t_ns)
+        if objs is None and obs is None and est is None:
+            self.grelha.remover("lidar_traseiro")
+            return [], []
+        objs_grelha = lidar_traseiro.objetos_para_grelha(objs, objetos_cam, self.p_lidar)
+        self.grelha.atualizar_lidar(
+            t_ns,
+            objetos=objs_grelha,
+            pontos_obstaculos=obs,
+            pontos_estrada=est,
+            raio_ponto_m=float(self.p_lidar.get("raio_ponto_m", 0.0)),
+        )
+        return objs or [], objs_grelha
+
+    def atualizar_lidar_objetos(self, objetos_brutos, t_ns, tf=None):
+        """Objetos classificados do G04 (/percecao/classificacao): transforma para base_link, faz seguimento
+        (velocidade e TTC medido) e atualiza a camada do LiDAR na grelha."""
+        if not self.p_lidar.get("ativo", True):
+            return []
+        t_ns = int(t_ns)
+        em_base = lidar_traseiro.transformar_objetos(objetos_brutos, self.p_lidar, tf=tf)
+        seguidos = self.seguidor_lidar.atualizar(em_base, t_ns)
+        self._lidar_objetos = (seguidos, t_ns)
+        self._atualizar_camada_lidar(t_ns)
+        return seguidos
+
+    def atualizar_lidar_obstaculos(self, pts_xyz, t_ns, tf=None):
+        """Nuvem /percecao/obstaculos do G04: transforma para base_link e atualiza a camada da grelha."""
+        if not self.p_lidar.get("ativo", True) or not self.p_lidar.get("usar_nuvem_obstaculos", True):
+            return
+        t_ns = int(t_ns)
+        pts_xy = lidar_traseiro.transformar_pontos(pts_xyz, self.p_lidar, tf=tf)
+        self._lidar_obstaculos = (pts_xy, t_ns)
+        self._atualizar_camada_lidar(t_ns)
+
+    def atualizar_lidar_estrada(self, pts_xyz, t_ns, tf=None):
+        """Nuvem /percecao/estrada do G04: transforma para base_link e marca células livres na grelha."""
+        if not self.p_lidar.get("ativo", True) or not self.p_lidar.get("usar_nuvem_estrada", True):
+            return
+        t_ns = int(t_ns)
+        pts_xy = lidar_traseiro.transformar_pontos(pts_xyz, self.p_lidar, tf=tf)
+        self._lidar_estrada = (pts_xy, t_ns)
+        self._atualizar_camada_lidar(t_ns)
+
     def atualizar(self, cam, k, largura_img, altura_img, t_ns, mascara_estrada, caixas, linhas_img, imagem=None):
         """Uma imagem processada da câmara cam (k: intrínsecos da imagem das deteções). imagem: a imagem das
         deteções, sem desenhos (BGR ou cinzento), para o tipo da linha (contínua / tracejada); None = sem
-        tipo. Devolve {grelha, faixas, faixa, saida, colisao, linhas_chao, geos}."""
+        tipo. Devolve {grelha, faixas, faixa, saida, colisao, linhas_chao, geos, estrada, objetos_lidar}."""
         cam = str(cam)
         g = self.grelha
         # o próprio carro (barra do tejadilho, carroçaria) detetado como "car" / "truck": não conta
         caixas = g.caixas_fora_do_carro(cam, caixas, largura_img, altura_img)
         g.atualizar(cam, k, largura_img, altura_img, t_ns, mascara_estrada, caixas)
-        atual = g.combinada(t_ns)
         geo = g.geometria(cam, k, largura_img, altura_img)[0]
         self.geos[cam] = geo
         self.alturas[cam] = altura_img
@@ -99,7 +160,10 @@ class DecisaoLocal:
         linhas = self._recentes(self.linhas, t_ns)
         estrada = self.estrada_recente(t_ns)
         faixas = self.faixas.atualizar(sum(linhas.values(), []), t_ns, estrada)
-        objetos = sum(self._recentes(self.objetos, t_ns).values(), [])
+        objetos_cam = sum(self._recentes(self.objetos, t_ns).values(), [])
+        objetos_lidar_todos, objetos_lidar = self._atualizar_camada_lidar(t_ns, objetos_cam)
+        atual = g.combinada(t_ns)
+        objetos = lidar_traseiro.fundir_objetos(objetos_cam, objetos_lidar_todos, self.p_lidar)
         veiculos = g.veiculos(t_ns)
         faixa = aviso_faixa.avaliar(g, atual, veiculos, self.p_faixa, faixas, objetos, t_ns,
                                     self.memoria_faixa)
@@ -120,7 +184,7 @@ class DecisaoLocal:
         colisao = aviso_colisao.avaliar(objetos, faixas, self.p_colisao, self.p_faixa, g.carro, self.alturas)
         return {"grelha": atual, "faixas": faixas, "faixa": faixa, "saida": saida, "colisao": colisao,
                 "linhas_chao": linhas, "geos": {c: v for c, v in self.geos.items() if c in linhas},
-                "estrada": estrada}
+                "estrada": estrada, "objetos_lidar": objetos_lidar}
 
     def _linha_interior(self, cam, k, linhas_img, interior, tolerancia_m=0.6):
         """A linha do CLRNet desta imagem (pontos na imagem) que é a da própria faixa: a que, no chão, passa

@@ -95,7 +95,8 @@ from . import aviso_colisao     # aviso de colisão
 from . import resumo_avisos     # resumo dos avisos (estados, episódios, alertas), o mesmo do offline
 from . import relogio           # verificação da hora do PC (NTP)
 from . import caminhos          # config/, modelos/ e a pasta dos dados (data/)
-from . import outros_sensores   # parte 2: GNSS, odometria, TF do carro e estrada (de outros grupos), se existirem
+from . import lidar_traseiro    # parte 2: LiDAR traseiro do G04 (grelha, seguimento, TTC e fusão)
+from . import outros_sensores   # parte 2: GNSS, odometria, TF do carro, estrada e LiDAR (de outros grupos)
 
 PASTA_REGISTO = Path(os.environ.get("PASTA_REGISTO") or caminhos.DADOS)   # /data no Docker (./data)
 TOPICO_ESTADO = "/processamento/estado_camaras"
@@ -146,10 +147,13 @@ class ProcessadorMultiCamara(Node):
         self.estado_planeador = None
         self.contagem_planeador = {}
         self.estrada_bruta = None                            # última /estrada/centro (bytes, instante de chegada)
+        self.lidar_bruto = {}                                # papel -> (bytes, instante de chegada)
+        self.papeis_lidar = {}                               # tópico -> "classificacao" | "obstaculos" | "estrada"
         self.contagem_outros = {}                            # mensagens recebidas de cada outro sensor
 
-    def preparar_outros(self, topicos):
+    def preparar_outros(self, topicos, papeis_lidar=None):
         """Subscreve (em bruto, para gravar tal como chegam) os tópicos de outros sensores (parte 2)."""
+        self.papeis_lidar = dict(papeis_lidar or {})
         ativos = []
         for topico, tipo in topicos.items():
             try:
@@ -163,7 +167,7 @@ class ProcessadorMultiCamara(Node):
         return ativos
 
     def outro_callback(self, dados, topico, tipo):
-        """Outro sensor (GNSS, odometria, TF, estrada): gravado nos trechos; a estrada vai para os avisos."""
+        """Outro sensor (GNSS, odometria, TF, estrada, LiDAR): gravado nos trechos; estrada e LiDAR entram nos avisos."""
         agora = self.relogio_ns()                           # em reprodução, o instante do bag
         n = self.contagem_outros.get(topico, 0)
         self.contagem_outros[topico] = n + 1
@@ -173,6 +177,9 @@ class ProcessadorMultiCamara(Node):
             self.gravador.mensagem(outros_sensores.chave(topico), dados, agora)
         if tipo == "nav_msgs/msg/Path":
             self.estrada_bruta = (dados, agora)
+        papel = self.papeis_lidar.get(topico)
+        if papel is not None:
+            self.lidar_bruto[papel] = (dados, agora)
 
     def preparar_tf(self):
         from tf2_ros.static_transform_broadcaster import StaticTransformBroadcaster
@@ -423,13 +430,27 @@ def main():
                                     gravacao_online.DEFINICAO_GRELHA)}
     if no_ros.tf_estatico is not None:
         extra["tf_static"] = ("/tf_static", "tf2_msgs/msg/TFMessage", gravacao_online.DEFINICAO_TF)
-    # Parte 2: outros sensores do carro (GNSS, odometria, TF, estrada), gravados nos trechos se existirem
-    topicos_outros = outros_sensores.configurados()
+    # Parte 2: outros sensores do carro (GNSS, odometria, TF, estrada e LiDAR traseiro do G04)
+    topicos_outros = outros_sensores.todos_configurados()
+    topicos_lidar = outros_sensores.lidar_configurados()
+    papeis_lidar = {}
+    for topico, tipo in topicos_lidar.items():
+        if topico == outros_sensores.TOPICO_LIDAR_CLASSIFICACAO or tipo == "std_msgs/msg/String":
+            papeis_lidar[topico] = "classificacao"
+        elif topico == outros_sensores.TOPICO_LIDAR_ESTRADA or "estrada" in topico:
+            papeis_lidar[topico] = "estrada"
+        elif tipo == "sensor_msgs/msg/PointCloud2":
+            papeis_lidar[topico] = "obstaculos"
     extra.update(outros_sensores.canais_para_gravar(topicos_outros))
-    ativos_outros = no_ros.preparar_outros(topicos_outros)
+    ativos_outros = no_ros.preparar_outros(topicos_outros, papeis_lidar)
     if ativos_outros:
+        usos = []
+        if outros_sensores.TOPICO_ESTRADA in ativos_outros:
+            usos.append("a estrada entra nos avisos")
+        if any(t in papeis_lidar for t in ativos_outros):
+            usos.append("o LiDAR traseiro entra na grelha e nos avisos")
         print(f"Outros sensores (parte 2): {', '.join(ativos_outros)} (gravados nos trechos, se existirem"
-              + ("; a estrada entra nos avisos)" if outros_sensores.TOPICO_ESTRADA in ativos_outros else ")"))
+              + (f"; {'; '.join(usos)})" if usos else ")"))
     rep_info = {}
     parte_atual = {"a": None, "fim": None}        # reprodução: a parte (trecho) a ser gravada
     if not ao_vivo:
@@ -706,6 +727,23 @@ def main():
                     m_e = deserialize_message(dados_e, RosPath)
                     decisao_local.atualizar_estrada(*outros_sensores.pontos_do_caminho(m_e),
                                                     outros_sensores.stamp_ns(m_e.header, t_chegada))
+                if decisao_local is not None and no_ros.lidar_bruto:
+                    # parte 2: LiDAR traseiro do G04 (/percecao/classificacao, /obstaculos, /estrada)
+                    item = no_ros.lidar_bruto.pop("classificacao", None)
+                    if item is not None:
+                        dados_l, t_chegada = item
+                        m_l = deserialize_message(dados_l, String)
+                        objs_l, _, t_l = lidar_traseiro.ler_classificacao_json(m_l.data, t_chegada)
+                        decisao_local.atualizar_lidar_objetos(objs_l, t_l)
+                    for papel, metodo in (("obstaculos", decisao_local.atualizar_lidar_obstaculos),
+                                          ("estrada", decisao_local.atualizar_lidar_estrada)):
+                        item = no_ros.lidar_bruto.pop(papel, None)
+                        if item is not None:
+                            from sensor_msgs.msg import PointCloud2
+                            dados_l, t_chegada = item
+                            m_l = deserialize_message(dados_l, PointCloud2)
+                            pts_l = lidar_traseiro.ler_pointcloud2_xyz(m_l)
+                            metodo(pts_l, outros_sensores.stamp_ns(m_l.header, t_chegada))
                 if decisao_local is not None and cam in montagem["camaras"]:
                     calib = corretor[cam].calibracao if cam in corretor else calibracao_sem_correcao.get(cam)
                     k = geometria.matriz_intrinseca(calib, frame.shape[1], frame.shape[0], corrigida)

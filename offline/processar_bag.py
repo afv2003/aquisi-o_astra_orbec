@@ -137,12 +137,26 @@ topico_da_camara = {cams_no_bag[c]: c for c in camaras}
 TOPICO_TRECHOS_ONLINE = leitura_bag.TOPICO_TRECHOS
 TOPICO_ESTADO_ONLINE = "/processamento/estado_camaras"
 topicos_leitura = list(topico_da_camara) + [TOPICO_TRECHOS_ONLINE, TOPICO_ESTADO_ONLINE]
-# parte 2: a estrada (/estrada/centro, de outro grupo), se foi gravada no bag, entra nos avisos (Frenet)
-from va_g05 import outros_sensores  # noqa: E402
+# parte 2: estrada (/estrada/centro) e LiDAR traseiro do G04 (/percecao/*), se gravados no bag
+from va_g05 import lidar_traseiro, outros_sensores  # noqa: E402
 TOPICO_ESTRADA = outros_sensores.TOPICO_ESTRADA
 tem_estrada = TOPICO_ESTRADA in topicos if indice_ok else True
 if tem_estrada:
     topicos_leitura.append(TOPICO_ESTRADA)
+topicos_lidar_cfg = outros_sensores.lidar_configurados()
+papeis_lidar = {}
+for t_l, tipo_l in topicos_lidar_cfg.items():
+    if indice_ok and t_l not in topicos:
+        continue
+    if t_l == outros_sensores.TOPICO_LIDAR_CLASSIFICACAO or tipo_l == "std_msgs/msg/String":
+        papeis_lidar[t_l] = "classificacao"
+    elif t_l == outros_sensores.TOPICO_LIDAR_ESTRADA or "estrada" in t_l:
+        papeis_lidar[t_l] = "estrada"
+    elif tipo_l == "sensor_msgs/msg/PointCloud2":
+        papeis_lidar[t_l] = "obstaculos"
+for t_l in papeis_lidar:
+    if t_l not in topicos_leitura:
+        topicos_leitura.append(t_l)
 trechos_do_online = trechos_pedidos is None          # usar os trechos do online
 print("Trechos do registo: " + ("os gravados no online." if trechos_do_online else
                                 f"os pedidos ({args.trechos} s desde o início da sessão)."))
@@ -526,6 +540,7 @@ def tratar_evento_online(msg):
 
 
 estrada_avisada = False
+lidar_avisado = False
 t_salto = 0.0
 for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
     t_atual_ns = msg.log_time_ns
@@ -539,6 +554,25 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
             if e is not None and not estrada_avisada:
                 estrada_avisada = True
                 print(f"\nEstrada da parte 2 ({TOPICO_ESTRADA}) no bag: os avisos usam-na (coordenadas de Frenet).")
+        continue
+    papel_lidar = papeis_lidar.get(msg.channel.topic)
+    if papel_lidar is not None:
+        if decisao_local is not None:
+            if papel_lidar == "classificacao":
+                objs_l, _, t_l = lidar_traseiro.ler_classificacao_json(getattr(msg.ros_msg, "data", ""),
+                                                                       msg.log_time_ns)
+                decisao_local.atualizar_lidar_objetos(objs_l, t_l)
+            elif papel_lidar == "obstaculos":
+                pts_l = lidar_traseiro.ler_pointcloud2_xyz(msg.ros_msg)
+                decisao_local.atualizar_lidar_obstaculos(
+                    pts_l, outros_sensores.stamp_ns(msg.ros_msg.header, msg.log_time_ns))
+            elif papel_lidar == "estrada":
+                pts_l = lidar_traseiro.ler_pointcloud2_xyz(msg.ros_msg)
+                decisao_local.atualizar_lidar_estrada(
+                    pts_l, outros_sensores.stamp_ns(msg.ros_msg.header, msg.log_time_ns))
+            if not lidar_avisado:
+                lidar_avisado = True
+                print(f"\nLiDAR traseiro do G04 ({msg.channel.topic}) no bag: fundido na grelha e nos avisos.")
         continue
     t_inicio = time.perf_counter()
     cam = topico_da_camara.get(msg.channel.topic, camaras[0])
@@ -695,7 +729,8 @@ for msg in leitura_bag.ler_mensagens(mcap_file, topicos_leitura, indice_ok):
         if decisao_local is not None and mostrar_grelha and resultado is not None:
             r = resultado
             vista = painel.vista_de_cima(grelha, r["grelha"], ecra.shape[0], r["linhas_chao"], r["geos"], r["faixa"],
-                                         decisao_local.p_faixa, "grelha local (vista de cima)", r["colisao"])
+                                         decisao_local.p_faixa, "grelha local (vista de cima)", r["colisao"],
+                                         r.get("objetos_lidar"))
             quadro = painel.quadro_avisos(ecra.shape[0], r["faixa"], r["saida"], r["colisao"], None)
             ecra = visual.lado_a_lado([ecra, vista, quadro])
         if duas and not janela_ajustada:

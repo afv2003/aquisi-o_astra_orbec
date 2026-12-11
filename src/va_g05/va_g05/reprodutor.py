@@ -84,7 +84,7 @@ def analisar(bag):
     for t in trechos:
         t["inicio_s"] = round((t["inicio_ns"] - inicio) / 1e9, 3)
         t["fim_s"] = round((t["fim_ns"] - inicio) / 1e9, 3)
-    configurados = outros_sensores.configurados()
+    configurados = outros_sensores.todos_configurados()
     if indice_ok:
         tipos = leitura_bag.tipos_do_bag(bag)
         outros = {t: tipo for t, tipo in configurados.items() if tipos.get(t) == tipo}

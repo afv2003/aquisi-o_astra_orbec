@@ -263,6 +263,8 @@ def avaliar(grelha, grelha_atual, veiculos, p, faixas=None, objetos=None, t_ns=N
         aprox = min(perto, key=lambda o: o["ttc_s"]) if perto else None
         if aprox is not None:
             info["a_aproximar"] = {"ttc_s": aprox["ttc_s"], "classe": aprox["classe"], "x": aprox["x"]}
+            if aprox.get("fonte") is not None:
+                info["a_aproximar"]["fonte"] = aprox["fonte"]
         rapido = aprox is not None and aprox["ttc_s"] <= float(p["ttc_mudanca_s"])
         ocupada = int(veic.sum()) >= int(p["min_celulas_veiculo"])
         if not conhecida(faixa):

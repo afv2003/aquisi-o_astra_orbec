@@ -39,33 +39,68 @@ DEFINICAO_ODOMETRIA = ("std_msgs/Header header\nstring child_frame_id\ngeometry_
                        + _SEP + "MSG: geometry_msgs/Twist\ngeometry_msgs/Vector3 linear\ngeometry_msgs/Vector3 angular\n"
                        + _SEP + "MSG: geometry_msgs/Vector3\nfloat64 x\nfloat64 y\nfloat64 z\n")
 
+DEFINICAO_POINTCLOUD2 = ("std_msgs/Header header\nuint32 height\nuint32 width\nsensor_msgs/PointField[] fields\n"
+                         "bool is_bigendian\nuint32 point_step\nuint32 row_step\nuint8[] data\nbool is_dense\n" + _SEP
+                         + _HEADER + _SEP
+                         + "MSG: sensor_msgs/PointField\nuint8 INT8=1\nuint8 UINT8=2\nuint8 INT16=3\nuint8 UINT16=4\n"
+                           "uint8 INT32=5\nuint8 UINT32=6\nuint8 FLOAT32=7\nuint8 FLOAT64=8\n"
+                           "string name\nuint32 offset\nuint8 datatype\nuint32 count\n")
+
 # tipos que se sabem gravar (definição da mensagem para o MCAP)
 DEFINICOES = {"sensor_msgs/msg/NavSatFix": DEFINICAO_NAVSATFIX,
               "nav_msgs/msg/Odometry": DEFINICAO_ODOMETRIA,
               "tf2_msgs/msg/TFMessage": gravacao_online.DEFINICAO_TF,
-              "nav_msgs/msg/Path": gravacao_online.DEFINICAO_CAMINHO}
+              "nav_msgs/msg/Path": gravacao_online.DEFINICAO_CAMINHO,
+              "sensor_msgs/msg/PointCloud2": DEFINICAO_POINTCLOUD2,
+              "std_msgs/msg/String": gravacao_online.DEFINICAO_STRING}
 TOPICO_ESTRADA = "/estrada/centro"
 TIPO_GNSS = "sensor_msgs/msg/NavSatFix"
 POR_OMISSAO = {"/fix": TIPO_GNSS, "/odom": "nav_msgs/msg/Odometry", "/tf": "tf2_msgs/msg/TFMessage",
                TOPICO_ESTRADA: "nav_msgs/msg/Path"}
 
+# LiDAR traseiro (G04 - Velodyne VLP-16; VA-2026-2027/G04_LiDAR_Traseiro)
+TOPICO_LIDAR_CLASSIFICACAO = "/percecao/classificacao"
+TOPICO_LIDAR_OBSTACULOS = "/percecao/obstaculos"
+TOPICO_LIDAR_ESTRADA = "/percecao/estrada"
+LIDAR_POR_OMISSAO = {
+    TOPICO_LIDAR_CLASSIFICACAO: "std_msgs/msg/String",
+    TOPICO_LIDAR_OBSTACULOS: "sensor_msgs/msg/PointCloud2",
+    TOPICO_LIDAR_ESTRADA: "sensor_msgs/msg/PointCloud2",
+}
 
-def configurados(texto=None):
-    """{tópico: tipo} a partir da variável OUTROS_SENSORES (vazia: os por omissão)."""
-    texto = (os.environ.get("OUTROS_SENSORES", "") if texto is None else texto).strip()
+
+def _ler_lista(texto, omissao, nome_env):
+    texto = (os.environ.get(nome_env, "") if texto is None else texto).strip()
     if not texto:
-        return dict(POR_OMISSAO)
+        return dict(omissao)
     if texto.lower() in ("nenhum", "0", "nao", "não"):
         return {}
     res = {}
     for item in texto.replace(",", " ").split():
         topico, _, tipo = item.partition("=")
-        tipo = tipo or POR_OMISSAO.get(topico)
+        tipo = tipo or omissao.get(topico) or POR_OMISSAO.get(topico) or LIDAR_POR_OMISSAO.get(topico)
         if tipo in DEFINICOES:
             res[topico] = tipo
         else:
-            print(f"Aviso: OUTROS_SENSORES: {item} ignorado (tipo desconhecido; use topico=" +
+            print(f"Aviso: {nome_env}: {item} ignorado (tipo desconhecido; use topico=" +
                   "|".join(DEFINICOES) + ").")
+    return res
+
+
+def configurados(texto=None):
+    """{tópico: tipo} a partir da variável OUTROS_SENSORES (vazia: os por omissão)."""
+    return _ler_lista(texto, POR_OMISSAO, "OUTROS_SENSORES")
+
+
+def lidar_configurados(texto=None):
+    """{tópico: tipo} do LiDAR traseiro (G04) a partir da variável LIDAR_TRASEIRO (vazia: /percecao/*)."""
+    return _ler_lista(texto, LIDAR_POR_OMISSAO, "LIDAR_TRASEIRO")
+
+
+def todos_configurados(texto_outros=None, texto_lidar=None):
+    """Junta OUTROS_SENSORES e LIDAR_TRASEIRO (sem duplicar tópicos)."""
+    res = configurados(texto_outros)
+    res.update(lidar_configurados(texto_lidar))
     return res
 
 

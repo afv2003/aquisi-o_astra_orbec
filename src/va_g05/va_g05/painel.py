@@ -70,13 +70,13 @@ def compor_espelhada(frame, caixas, info):
 
 
 def vista_de_cima(grelha, grelha_atual, altura, linhas_chao=None, geos=None, avisos=None, p_aviso=None,
-                  titulo=None, colisao=None):
+                  titulo=None, colisao=None, objetos_lidar=None):
     """Vista de cima (grelha local) com as linhas projetadas, as câmaras, a zona da faixa ao lado de cada
     lado (com a cor do aviso de mudança de faixa) e os objetos seguidos (com o nível do aviso de colisão e
     o tempo até contacto)."""
     import cv2
     vista = grelha.imagem(grelha_atual, altura, linhas=sum((linhas_chao or {}).values(), []),
-                          camaras=list((geos or {}).values()), titulo=titulo)
+                          camaras=list((geos or {}).values()), titulo=titulo, objetos_lidar=objetos_lidar)
     if avisos and p_aviso is not None:
         aviso_faixa.desenhar(vista, grelha, avisos, p_aviso)
     escala = vista.shape[0] / grelha.largura
@@ -153,8 +153,11 @@ def quadro_avisos(altura, faixa=None, saida=None, colisao=None, planeador=None, 
     linha("Colisão", f_sec, (156, 163, 175))
     if colisao:
         item("Estado", aviso_colisao.texto(colisao), aviso_colisao.COR.get(colisao.get("estado"), (140, 140, 140)))
-        n = sum(1 for o in colisao.get("objetos", []) if o.get("ttc_s") is not None)
-        linha(f"{len(colisao.get('objetos', []))} objetos seguidos, {n} a aproximar-se", f_pq, (130, 136, 146))
+        objs = colisao.get("objetos", [])
+        n = sum(1 for o in objs if o.get("ttc_s") is not None)
+        n_lidar = sum(1 for o in objs if "lidar" in str(o.get("fonte", "")))
+        extra_l = f" ({n_lidar} LiDAR)" if n_lidar else ""
+        linha(f"{len(objs)} objetos seguidos{extra_l}, {n} a aproximar-se", f_pq, (130, 136, 146))
     y += int(6 * esc)
     linha("Planeador A*", f_sec, (156, 163, 175))
     linha(planeador if planeador else "não corre (offline)" if planeador is None else "sem estado", f_txt)

@@ -111,6 +111,33 @@ Visualization Manager:
         Reliability Policy: Best Effort
         Value: /camara8/image_raw
       Value: true
+    - Alpha: 0.9
+      Autocompute Intensity Bounds: true
+      Class: rviz_default_plugins/PointCloud2
+      Color: 255; 100; 40
+      Color Transformer: FlatColor
+      Decay Time: 0
+      Enabled: true
+      Name: LiDAR Obstáculos G04 (/percecao/obstaculos)
+      Size (m): 0.08
+      Style: Flat Squares
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /percecao/obstaculos
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: LiDAR Objetos G04 (/percecao/classificacao_markers)
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /percecao/classificacao_markers
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48

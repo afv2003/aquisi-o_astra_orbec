@@ -1,0 +1,88 @@
+# Overlay opcional para correr o LiDAR traseiro do G04 (VA-2026-2027/G04_LiDAR_Traseiro) junto com o G05,
+# sem copiar o código do G04 para este repositório e sem duplicar RViz/Foxglove no disco.
+#
+# Pré-requisito: clonar o repositório do G04 ao lado deste (ou definir G04_DIR no .env):
+#   git clone https://github.com/VA-2026-2027/G04_LiDAR_Traseiro.git ../G04_LiDAR_Traseiro
+#
+# Construir a imagem leve (partilha ros:jazzy-ros-base com o G05):
+#   docker compose -f compose.yaml -f compose.lidar_traseiro.yaml --profile lidar_traseiro build
+#
+# Exemplos de utilização:
+#   1) Perceção do G04 + G05 ao vivo (com o Velodyne ligado ao PC):
+#      bash scripts/online.sh 5 8 --lidar-traseiro --lidar-driver
+#   2) Perceção do G04 (quando /velodyne_points já está na rede ou num bag):
+#      docker compose -f compose.yaml -f compose.lidar_traseiro.yaml --profile lidar_traseiro up
+#   3) Reproduzir um bag do Velodyne (G04_BAG dentro de DADOS):
+#      G04_BAG=g00_velodyne_.../ docker compose -f compose.yaml -f compose.lidar_traseiro.yaml \
+#          --profile lidar_traseiro --profile lidar_traseiro_bag up
+
+x-g04: &g04
+  build:
+    context: .
+    dockerfile: docker/Dockerfile.g04-leve
+    args:
+      BASE_IMAGE: ${BASE_IMAGE:-ros:jazzy-ros-base}
+      COM_VELODYNE: ${G04_COM_VELODYNE:-1}
+  image: va/g04-lidar-leve:latest
+  network_mode: host
+  ipc: host
+  stop_signal: SIGINT
+  environment: &g04-env
+    ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+    RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+  volumes:
+    - ${G04_DIR:-../G04_LiDAR_Traseiro}/src:/ws/src:ro
+    - ${G04_DIR:-../G04_LiDAR_Traseiro}/models:/ws/models:ro
+    - ${DADOS:-./data}:/data:ro
+
+services:
+  # Publica as TF estáticas do ATLASCAR2 + VLP-16 (base_footprint -> base_link -> velodyne)
+  g04_tf:
+    <<: *g04
+    profiles: [lidar_traseiro]
+    command: >
+      bash -c 'xacro /ws/models/atlascar2_visual.urdf.xacro > /tmp/atlascar2.urdf
+      && exec ros2 run robot_state_publisher robot_state_publisher /tmp/atlascar2.urdf
+      --ros-args -p use_sim_time:=${G04_USE_SIM_TIME:-false}'
+
+  # Segmentação do G04: /velodyne_points -> /percecao/estrada, /percecao/solo, /percecao/obstaculos
+  g04_segmentacao:
+    <<: *g04
+    profiles: [lidar_traseiro]
+    command: >
+      python3 /ws/src/lidar_traseiro/lidar_traseiro/segmentacao_solo_obst.py
+      --ros-args --params-file /ws/src/lidar_traseiro/lidar_traseiro/params.yaml
+      -p use_sim_time:=${G04_USE_SIM_TIME:-false}
+      -p continuidade_por_anel:=true
+
+  # Classificação do G04: /percecao/obstaculos -> /percecao/classificacao (JSON), /percecao/classificacao_markers
+  g04_classificacao:
+    <<: *g04
+    profiles: [lidar_traseiro]
+    command: >
+      python3 /ws/src/lidar_traseiro/lidar_traseiro/classificacao_objetos.py
+      --ros-args --params-file /ws/src/lidar_traseiro/lidar_traseiro/params.yaml
+      -p use_sim_time:=${G04_USE_SIM_TIME:-false}
+
+  # Driver ao vivo do Velodyne VLP-16 (só quando o sensor está ligado por Ethernet a este PC)
+  g04_velodyne_driver:
+    <<: *g04
+    profiles: [lidar_traseiro_driver]
+    command: >
+      ros2 launch velodyne_driver velodyne_driver_node-VLP16-launch.py
+      device_ip:=${VELODYNE_IP:-192.168.1.201}
+      port:=${VELODYNE_PORT:-2368}
+
+  g04_velodyne_transform:
+    <<: *g04
+    profiles: [lidar_traseiro_driver]
+    command: ros2 launch velodyne_pointcloud velodyne_transform_node-VLP16-launch.py
+
+  # Reprodução opcional de um bag do Velodyne (em ${DADOS}/${G04_BAG})
+  g04_bag_play:
+    <<: *g04
+    profiles: [lidar_traseiro_bag]
+    command: >
+      ros2 bag play /data/${G04_BAG:-indicar_G04_BAG}
+      --topics /velodyne_points
+      --rate ${TAXA:-1}

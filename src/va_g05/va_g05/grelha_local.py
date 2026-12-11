@@ -46,14 +46,16 @@ class GrelhaLocal:
         self.carro = (float(c.get("tras", -0.6)), float(c.get("frente", 3.0)), float(c.get("largura", 1.5)))
         self.comp_veiculo = float(g.get("comprimento_veiculo", 4.5))
         self.validade_ns = int(float(g.get("validade_s", 1.0)) * 1e9)
+        self.validade_lidar_ns = int(float((montagem.get("lidar_traseiro") or {}).get("validade_s", 0.8)) * 1e9)
         self.largura = int(round((self.x_max - self.x_min) / self.res))    # células ao longo de x
         self.altura = int(round((self.y_max - self.y_min) / self.res))     # células ao longo de y
         # centros das células: linha i -> y, coluna j -> x (como no OccupancyGrid: origem em (x_min, y_min))
         jj, ii = np.meshgrid(np.arange(self.largura), np.arange(self.altura))
         self.cx = self.x_min + (jj + 0.5) * self.res
         self.cy = self.y_min + (ii + 0.5) * self.res
-        self.camadas = {}          # câmara -> (grelha int8, stamp_ns)
-        self.camadas_veiculos = {}  # câmara -> (células ocupadas por veículos / peões, stamp_ns)
+        self.camadas = {}          # fonte (câmara ou lidar) -> (grelha int8, stamp_ns)
+        self.camadas_veiculos = {}  # fonte -> (células ocupadas por veículos / peões, stamp_ns)
+        self._validades = {}       # fonte -> validade em ns (por omissão self.validade_ns)
         self._geo = {}             # (câmara, K, tamanho) -> (GeometriaCamara, células vistas, u, v)
         self._mascaras = {}        # (câmara, largura, altura) -> máscara do próprio carro na imagem
 
@@ -213,22 +215,77 @@ class GrelhaLocal:
                                  [x_fim, yc - larg / 2]]))
         return res
 
+    def _marcar_pontos(self, pts_xy, raio_m=0.0):
+        """Máscara booleana (altura x largura) das células atingidas por pontos (N, 2) no base_link."""
+        m = np.zeros((self.altura, self.largura), dtype=np.uint8)
+        if pts_xy is None or len(pts_xy) == 0:
+            return m.astype(bool)
+        pts = np.asarray(pts_xy, dtype=np.float64)
+        ii = np.floor((pts[:, 1] - self.y_min) / self.res).astype(np.int64)
+        jj = np.floor((pts[:, 0] - self.x_min) / self.res).astype(np.int64)
+        dentro = (ii >= 0) & (ii < self.altura) & (jj >= 0) & (jj < self.largura)
+        if not np.any(dentro):
+            return m.astype(bool)
+        m[ii[dentro], jj[dentro]] = 1
+        r_cel = int(round(max(float(raio_m), 0.0) / self.res))
+        if r_cel > 0:
+            import cv2
+            k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r_cel + 1, 2 * r_cel + 1))
+            m = cv2.dilate(m, k)
+        return m.astype(bool)
+
+    def atualizar_lidar(self, stamp_ns, objetos=(), pontos_obstaculos=None, pontos_estrada=None,
+                        raio_ponto_m=0.0, chave="lidar_traseiro", validade_ns=None):
+        """
+        Camada do LiDAR traseiro (parte 2, G04), já em coordenadas do base_link:
+          * pontos_estrada (/percecao/estrada): marca as células como LIVRE;
+          * pontos_obstaculos (/percecao/obstaculos): marca as células como OCUPADO;
+          * objetos (/percecao/classificacao): preenche a caixa orientada no chão como OCUPADO e como
+            veículos/peões (para o aviso de mudança de faixa contar o veículo na faixa ao lado).
+        """
+        import cv2
+        camada = np.full((self.altura, self.largura), DESCONHECIDO, dtype=np.int8)
+        veiculos = np.zeros((self.altura, self.largura), dtype=np.uint8)
+        if pontos_estrada is not None and len(pontos_estrada) > 0:
+            camada[self._marcar_pontos(pontos_estrada, raio_ponto_m)] = LIVRE
+        if pontos_obstaculos is not None and len(pontos_obstaculos) > 0:
+            camada[self._marcar_pontos(pontos_obstaculos, raio_ponto_m)] = OCUPADO
+        for obj in objetos or ():
+            cantos = obj.get("cantos")
+            if cantos is None:
+                from . import lidar_traseiro
+                cantos = lidar_traseiro.poligono_objeto(obj)
+            ii, jj = self.celulas(cantos[:, 0], cantos[:, 1])
+            pts = np.stack([jj, ii], axis=1).round().astype(np.int32)
+            cv2.fillPoly(camada, [pts], OCUPADO)
+            cv2.fillPoly(veiculos, [pts], 1)
+        self.camadas[str(chave)] = (camada, int(stamp_ns))
+        self.camadas_veiculos[str(chave)] = (veiculos.astype(bool), int(stamp_ns))
+        self._validades[str(chave)] = int(self.validade_lidar_ns if validade_ns is None else validade_ns)
+        return camada
+
     def remover(self, cam):
         self.camadas.pop(str(cam), None)
         self.camadas_veiculos.pop(str(cam), None)
+        self._validades.pop(str(cam), None)
+
+    def _valida(self, chave, t_ns, agora_ns):
+        if agora_ns is None:
+            return True
+        lim = self._validades.get(chave, self.validade_ns)
+        return abs(int(agora_ns) - int(t_ns)) <= lim
 
     def veiculos(self, agora_ns=None):
-        """Células ocupadas por veículos ou peões (as pegadas do YOLO), das camadas recentes."""
+        """Células ocupadas por veículos ou peões (câmaras e LiDAR), das camadas recentes."""
         res = np.zeros((self.altura, self.largura), dtype=bool)
-        for c, t in self.camadas_veiculos.values():
-            if agora_ns is None or agora_ns - t <= self.validade_ns:
+        for chave, (c, t) in self.camadas_veiculos.items():
+            if self._valida(chave, t, agora_ns):
                 res |= c
         return res
 
     def combinada(self, agora_ns=None):
         """Grelha com as camadas recentes (int8, linhas = y, colunas = x)."""
-        recentes = [c for c, t in self.camadas.values()
-                    if agora_ns is None or agora_ns - t <= self.validade_ns]
+        recentes = [c for chave, (c, t) in self.camadas.items() if self._valida(chave, t, agora_ns)]
         grelha = np.full((self.altura, self.largura), DESCONHECIDO, dtype=np.int8)
         for c in recentes:
             grelha[(c == LIVRE) & (grelha == DESCONHECIDO)] = LIVRE
@@ -253,7 +310,7 @@ class GrelhaLocal:
                 res.append(np.stack([x[ok], y[ok]], axis=1))
         return res
 
-    def imagem(self, grelha, altura_px=480, linhas=None, camaras=(), titulo=None):
+    def imagem(self, grelha, altura_px=480, linhas=None, camaras=(), titulo=None, objetos_lidar=None):
         """
         Vista de cima (BGR) para o ecrã: frente do carro para cima, esquerda à esquerda. Cinzento =
         desconhecido, claro = livre, vermelho escuro = ocupado; o carro a verde, a posição das câmaras
@@ -284,6 +341,13 @@ class GrelhaLocal:
         for pts in linhas or []:
             q = np.array([px(x, y) for x, y in pts], np.int32).reshape(-1, 1, 2)
             cv2.polylines(img, [q], False, (0, 230, 255), 2, cv2.LINE_AA)
+        for obj in objetos_lidar or []:                      # objetos do LiDAR traseiro (ciano)
+            cantos = obj.get("cantos")
+            if cantos is None:
+                from . import lidar_traseiro
+                cantos = lidar_traseiro.poligono_objeto(obj)
+            q = np.array([px(x, y) for x, y in cantos], np.int32).reshape(-1, 1, 2)
+            cv2.polylines(img, [q], True, (255, 220, 0), 2, cv2.LINE_AA)
         tras, frente, largura = self.carro
         carro = [px(frente, largura / 2), px(tras, -largura / 2)]   # o carro (eixo traseiro na origem)
         cv2.rectangle(img, carro[0], carro[1], (60, 180, 60), -1)
